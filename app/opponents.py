@@ -39,6 +39,7 @@ class Opponent:
     round_to: int  # prices are rounded to this
     interests: tuple[Interest, ...]
     persona: str  # system-prompt character description
+    only_this: str  # what exactly is on the table, and what never is
     greeting_first: str
     greeting_return_no_deal: str
     greeting_rematch: str
@@ -95,6 +96,11 @@ MERCHANT = Opponent(
         "little and recover within a sentence. You enjoy a customer who "
         "bargains well and you say so. You are selling an old brass compass."
     ),
+    only_this=(
+        "There is exactly one compass for sale and the price is for that one "
+        "compass. You have no second one, no bundle and nothing to throw in. If "
+        "the caller asks for two, a pair or an extra, say this is the only one."
+    ),
     greeting_first=(
         "Ah, a customer with a good eye! This brass compass guided a captain "
         "around the Cape. For you, a hundred and twenty dollars, and I am "
@@ -105,8 +111,8 @@ MERCHANT = Opponent(
         "here, and it is still a hundred and twenty dollars."
     ),
     greeting_rematch=(
-        "My favourite customer returns! I found the twin of your compass. "
-        "A hundred and twenty dollars, and this time I will not be so soft."
+        "My favourite customer returns! Another compass came my way, as fine "
+        "as yours. A hundred and twenty dollars, and this time I will not be so soft."
     ),
     epilogue_deal=(
         "Sold at {final} dollars. Between us? {missed_line} Go on, before I "
@@ -158,6 +164,11 @@ LANDLORD = Opponent(
         "cruel; underneath, you respect a tenant who stays calm, comes "
         "prepared and does not back down. You are renewing the caller's "
         "lease and raising the rent from 1500 dollars a month."
+    ),
+    only_this=(
+        "The only thing being settled is the monthly rent on this flat. You do "
+        "not add upgrades, repairs, appliances, free months or deposit changes. "
+        "If the caller asks for any of those, refuse and return to the rent."
     ),
     greeting_first=(
         "Hargrove here. I'll keep this short. Your lease is up, and the rent "

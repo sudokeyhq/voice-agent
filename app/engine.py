@@ -376,7 +376,7 @@ class Negotiation:
                     "properties": {
                         "amount": {
                             "type": "number",
-                            "description": f"The caller's number in {self.opp.unit}. If they accept your price, pass your price.",
+                            "description": f"The caller's number in {self.opp.unit}, for exactly what is on the table and nothing more. If they accept your price, pass your price.",
                         }
                     },
                     "required": ["amount"],
