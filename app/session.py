@@ -200,6 +200,7 @@ class CallSession:
         after = self._memory.history(self.caller)
         self.scorecard = card
         self.sms_body = card.to_sms(next_step_line(self.negotiation.opp, after))
+        self._memory.save_scorecard_text(self.call_sid, self.sms_body)
         await sms.send_scorecard(self.caller, self.line, self.sms_body)
 
     async def _time_limit(self) -> None:

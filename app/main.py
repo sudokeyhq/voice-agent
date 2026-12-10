@@ -1,20 +1,28 @@
 """The Haggle Line: web server.
 
-    POST /twiml        Twilio asks what to do with an incoming call
+    POST /twiml        Twilio asks what to do with a call (phone or browser)
     WS   /ws           Conversation Relay exchanges text with us here
     POST /call-ended   Twilio tells us the session is over
-    GET  /             health check
+    GET  /             the browser calling page
+    POST /token        short-lived permission for the page to place one call
+    GET  /scorecard    the scorecard for a finished call
+    GET  /health       health check
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
+import time
+from collections import defaultdict, deque
+from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from . import config
 from .memory import Memory, choose_opponent, greeting_for
@@ -46,9 +54,84 @@ def _signed_by_twilio(request: Request, form: dict[str, str]) -> bool:
     return RequestValidator(config.TWILIO_AUTH_TOKEN).validate(url, form, signature)
 
 
-@app.get("/")
+@app.get("/health")
 async def health() -> JSONResponse:
     return JSONResponse({"ok": True, "service": "the-haggle-line", "llm": config.LLM_PROVIDER})
+
+
+# ------------------------------------------------------------ browser calling
+STATIC = Path(__file__).resolve().parent.parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+_VISITOR_ID = re.compile(r"^[a-z0-9]{12,40}$")
+_token_log: dict[str, deque] = defaultdict(deque)
+
+
+def _web_calling_ready() -> bool:
+    return bool(
+        config.TWILIO_ACCOUNT_SID
+        and config.TWILIO_API_KEY
+        and config.TWILIO_API_SECRET
+        and config.TWILIO_TWIML_APP_SID
+    )
+
+
+def _allow_another_call(address: str) -> bool:
+    """A simple per-address hourly limit, so a public page cannot drain credits."""
+    now = time.time()
+    recent = _token_log[address]
+    while recent and now - recent[0] > 3600:
+        recent.popleft()
+    if len(recent) >= config.WEB_CALLS_PER_HOUR:
+        return False
+    recent.append(now)
+    return True
+
+
+@app.get("/")
+async def page() -> FileResponse:
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/web-config")
+async def web_config() -> JSONResponse:
+    return JSONResponse({
+        "ready": _web_calling_ready(),
+        "needsCode": bool(config.WEB_ACCESS_CODE),
+        "phone": config.PUBLIC_PHONE_NUMBER,
+    })
+
+
+@app.post("/token")
+async def token(request: Request) -> JSONResponse:
+    """Let the page place one browser call. The token expires in ten minutes."""
+    if not _web_calling_ready():
+        return JSONResponse({"error": "Browser calling is not set up on this server."}, status_code=503)
+    body = await request.json()
+    visitor = str(body.get("visitor", ""))
+    if not _VISITOR_ID.match(visitor):
+        return JSONResponse({"error": "Bad visitor id."}, status_code=400)
+    if config.WEB_ACCESS_CODE and body.get("code", "") != config.WEB_ACCESS_CODE:
+        return JSONResponse({"error": "That access code is not right."}, status_code=403)
+    address = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip()
+    if not _allow_another_call(address):
+        return JSONResponse({"error": "Too many calls from here. Try again in an hour."}, status_code=429)
+
+    from twilio.jwt.access_token import AccessToken
+    from twilio.jwt.access_token.grants import VoiceGrant
+
+    grant = AccessToken(
+        config.TWILIO_ACCOUNT_SID, config.TWILIO_API_KEY, config.TWILIO_API_SECRET,
+        identity=f"web-{visitor}", ttl=600,
+    )
+    grant.add_grant(VoiceGrant(outgoing_application_sid=config.TWILIO_TWIML_APP_SID))
+    return JSONResponse({"token": grant.to_jwt()})
+
+
+@app.get("/scorecard")
+async def scorecard(call: str = "") -> JSONResponse:
+    """The call's id is long and random, and only the caller's page knows it."""
+    text = memory.scorecard_text(call) if call.startswith("CA") else None
+    return JSONResponse({"ready": text is not None, "text": text})
 
 
 @app.post("/twiml")

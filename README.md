@@ -26,7 +26,7 @@ do next.
 
 ```mermaid
 flowchart LR
-    Caller((Caller)) -- phone call --> Twilio[Twilio Voice]
+    Caller((Caller)) -- "phone call, or browser call (Voice JS SDK)" --> Twilio[Twilio Voice]
     Twilio -- "POST /twiml" --> Server
     Twilio <-- "Conversation Relay WebSocket: text in, text out" --> Server[FastAPI server]
     Server <-- "streamed tokens + tool calls" --> LLM[Claude or Gemini]
@@ -88,7 +88,26 @@ In the Twilio Console, open your number and set **A call comes in** to
 To hear one character every time while testing, use
 `https://YOUR-NGROK-HOST/twiml?opponent=landlord`.
 
-### 3. Scorecard texts
+### 3. In the browser
+
+The page at `/` places the same call from a browser, using Twilio's Voice
+JavaScript SDK (WebRTC). It costs less than a phone call, needs no
+international dialling, and shows the scorecard on the page.
+
+```bash
+python -m scripts.twilio_setup YOUR-NGROK-HOST
+```
+
+The script points your Twilio number at this server, creates the TwiML App
+and API key that browser calls need, and prints the lines to add to `.env`.
+Restart the server and open `https://YOUR-NGROK-HOST/`. Run the script again
+whenever the hostname changes.
+
+The page is public, so it is guarded: tokens last ten minutes, each visitor
+address is limited to `WEB_CALLS_PER_HOUR`, and setting `WEB_ACCESS_CODE`
+makes the page ask for a code first.
+
+### 4. Scorecard texts
 
 Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `SMS_ENABLED=true`. The text
 is sent from the number that was called. Until then the scorecard is printed
@@ -120,7 +139,7 @@ turn 3 | first word 0.41s | total 1.30s | {'model_calls': 2, 'tool_calls': 1, 'm
 pytest
 ```
 
-34 tests: the engine's guarantees, a full call over a real WebSocket using the
+39 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
@@ -134,8 +153,10 @@ against fake clients.
 | `app/session.py` | One phone call: turns, interruptions, wrap-up |
 | `app/memory.py` | Who has called before and who they face next |
 | `app/sms.py` | Scorecard text |
-| `app/main.py` | FastAPI: `/twiml`, `/ws`, `/call-ended` |
+| `app/main.py` | FastAPI: `/twiml`, `/ws`, `/call-ended`, `/token`, `/scorecard` |
+| `static/index.html` | Browser calling page |
 | `scripts/text_chat.py` | Negotiate in the terminal |
+| `scripts/twilio_setup.py` | Configure your Twilio number, TwiML App and API key |
 
 ## Safeguards
 
@@ -143,6 +164,7 @@ against fake clients.
 - The WebSocket accepts a call only with a token issued by `/twiml`.
 - Optional Twilio signature validation (`VALIDATE_TWILIO_SIGNATURE=true`).
 - Calls end after `MAX_CALL_SECONDS` or `MAX_TURNS`, to protect credits.
+- Browser calls need a ten-minute token, are rate-limited per address, and can require an access code.
 - Secrets live in `.env`, which is git-ignored.
 
 ## Adding an opponent

@@ -136,5 +136,59 @@ def test_turn_taking_settings_reach_the_twiml_only_when_set(client, monkeypatch)
     assert 'eotThreshold="0.6"' in xml and 'turnDetection="true"' in xml
 
 
+def test_page_and_sdk_are_served(client):
+    page = client.get("/")
+    assert page.status_code == 200 and "The Haggle Line" in page.text
+    script = re.search(r'<script src="([^"]+)"', page.text).group(1)
+    assert client.get(script).status_code == 200
+    assert client.get("/health").json()["ok"] is True
+
+
+def test_token_is_refused_until_browser_calling_is_configured(client):
+    assert client.get("/web-config").json()["ready"] is False
+    assert client.post("/token", json={"visitor": "a" * 16}).status_code == 503
+
+
+@pytest.fixture()
+def web(client, monkeypatch):
+    monkeypatch.setattr(config, "TWILIO_ACCOUNT_SID", "AC" + "0" * 32)
+    monkeypatch.setattr(config, "TWILIO_API_KEY", "SK" + "0" * 32)
+    monkeypatch.setattr(config, "TWILIO_API_SECRET", "secret")
+    monkeypatch.setattr(config, "TWILIO_TWIML_APP_SID", "AP" + "0" * 32)
+    main._token_log.clear()
+    return client
+
+
+def test_token_grants_one_identity_and_only_our_app(web):
+    import base64
+
+    response = web.post("/token", json={"visitor": "abc123abc123abcd"})
+    assert response.status_code == 200
+    payload = response.json()["token"].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert claims["grants"]["identity"] == "web-abc123abc123abcd"
+    assert claims["grants"]["voice"]["outgoing"]["application_sid"] == "AP" + "0" * 32
+    assert claims["exp"] - claims.get("nbf", claims["exp"] - 600) <= 600
+
+
+def test_token_rejects_bad_ids_wrong_codes_and_floods(web, monkeypatch):
+    assert web.post("/token", json={"visitor": "../etc"}).status_code == 400
+    monkeypatch.setattr(config, "WEB_ACCESS_CODE", "compass")
+    assert web.post("/token", json={"visitor": "a" * 16, "code": "nope"}).status_code == 403
+    assert web.post("/token", json={"visitor": "a" * 16, "code": "compass"}).status_code == 200
+    monkeypatch.setattr(config, "WEB_CALLS_PER_HOUR", 2)
+    web.post("/token", json={"visitor": "a" * 16, "code": "compass"})
+    assert web.post("/token", json={"visitor": "a" * 16, "code": "compass"}).status_code == 429
+
+
+def test_browser_caller_gets_scorecard_and_is_remembered(client):
+    browser = "client:web-abc123abc123abcd"
+    assert client.get("/scorecard?call=CAweb1").json() == {"ready": False, "text": None}
+    play_call(client, ["I can pay cash. 60", "60", "70", "okay deal"], sid="CAweb1", caller=browser)
+    card = client.get("/scorecard?call=CAweb1").json()
+    assert card["ready"] and "Haggle Line: Silas" in card["text"]
+    assert main.memory.history(browser).rounds == 1
+
+
 def test_opponent_can_be_forced_for_testing(client):
     assert params_from(twiml(client, query="?opponent=landlord"))["opponent"] == "landlord"

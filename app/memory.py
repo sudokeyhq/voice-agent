@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS rounds (
     created REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS rounds_caller ON rounds (caller);
+CREATE TABLE IF NOT EXISTS scorecards (
+    call_sid TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    created REAL NOT NULL
+);
 """
 
 
@@ -86,6 +91,20 @@ class Memory:
             ),
         )
         self.db.commit()
+
+    def save_scorecard_text(self, call_sid: str, body: str) -> None:
+        """Kept so the browser page can show what a phone caller gets by text."""
+        self.db.execute(
+            "INSERT OR REPLACE INTO scorecards (call_sid, body, created) VALUES (?, ?, ?)",
+            (call_sid, body, time.time()),
+        )
+        self.db.commit()
+
+    def scorecard_text(self, call_sid: str) -> str | None:
+        row = self.db.execute(
+            "SELECT body FROM scorecards WHERE call_sid = ?", (call_sid,)
+        ).fetchone()
+        return row[0] if row else None
 
 
 def choose_opponent(history: History) -> Opponent:

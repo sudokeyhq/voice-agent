@@ -34,6 +34,17 @@ PORT = int(os.getenv("PORT", "8080"))
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
 SMS_ENABLED = _flag("SMS_ENABLED", False)
+
+# Browser calling (the page at /). All three come from scripts/twilio_setup.py.
+TWILIO_API_KEY = os.getenv("TWILIO_API_KEY", "")
+TWILIO_API_SECRET = os.getenv("TWILIO_API_SECRET", "")
+TWILIO_TWIML_APP_SID = os.getenv("TWILIO_TWIML_APP_SID", "")
+# If set, the page asks for this code before it will place a call.
+WEB_ACCESS_CODE = os.getenv("WEB_ACCESS_CODE", "")
+# Browser calls allowed per visitor address per hour.
+WEB_CALLS_PER_HOUR = int(os.getenv("WEB_CALLS_PER_HOUR", "12"))
+# Shown on the page so people can also dial in, e.g. +1 555 010 0199.
+PUBLIC_PHONE_NUMBER = os.getenv("PUBLIC_PHONE_NUMBER", "")
 # Reject webhooks that are not signed by Twilio. Needs TWILIO_AUTH_TOKEN.
 VALIDATE_TWILIO_SIGNATURE = _flag("VALIDATE_TWILIO_SIGNATURE", False)
 

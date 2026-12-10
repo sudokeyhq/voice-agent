@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Haggle Line</title>
+<style>
+  :root {
+    --paper: #f4ecdd; --ink: #2a2118; --muted: #6f6253; --brass: #a9772b;
+    --brass-dark: #7d5516; --line: #d9ccb4; --card: #fbf6ec; --stop: #9c3b2e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--paper); color: var(--ink);
+    font: 17px/1.55 Georgia, "Times New Roman", serif;
+    display: flex; justify-content: center; padding: 48px 20px;
+  }
+  main { width: 100%; max-width: 560px; }
+  .kicker { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--brass-dark); }
+  h1 { font-size: 44px; line-height: 1.05; margin: 10px 0 14px; font-weight: 400; letter-spacing: -.01em; }
+  p.lede { color: var(--muted); margin: 0 0 30px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 26px; }
+  button {
+    font: 600 17px/1 system-ui, sans-serif; border: 0; border-radius: 999px; cursor: pointer;
+    padding: 18px 30px; color: #fff; background: var(--brass); width: 100%;
+  }
+  button:hover:not(:disabled) { background: var(--brass-dark); }
+  button:disabled { opacity: .55; cursor: default; }
+  button.stop { background: var(--stop); }
+  button.quiet { background: transparent; color: var(--muted); border: 1px solid var(--line); margin-top: 10px; padding: 13px; font-weight: 500; }
+  #status { margin: 16px 0 0; min-height: 1.5em; color: var(--muted); font: 15px/1.5 system-ui, sans-serif; text-align: center; }
+  #status.live { color: var(--brass-dark); font-weight: 600; }
+  #status.bad { color: var(--stop); }
+  input {
+    width: 100%; padding: 13px 14px; margin-bottom: 12px; border: 1px solid var(--line);
+    border-radius: 10px; background: #fff; font: 16px system-ui, sans-serif; color: var(--ink);
+  }
+  ol { padding-left: 20px; margin: 26px 0 0; color: var(--muted); font-size: 16px; }
+  ol li { margin-bottom: 6px; }
+  #scorecard { display: none; margin-top: 22px; }
+  #scorecard h2 { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--brass-dark); margin: 0 0 12px; }
+  #scorecard pre { margin: 0; white-space: pre-wrap; font: 15px/1.6 ui-monospace, Menlo, Consolas, monospace; }
+  .phone { margin-top: 22px; text-align: center; color: var(--muted); font-size: 16px; }
+  .phone a { color: var(--ink); font-weight: 600; text-decoration: none; border-bottom: 1px solid var(--brass); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="kicker">The Haggle Line</div>
+  <h1>Someone stubborn is waiting on the other end.</h1>
+  <p class="lede">Call and bargain out loud. Silas the merchant answers first. Get a deal out of him and next time your landlord picks up.</p>
+
+  <div class="card">
+    <input id="code" type="password" placeholder="Access code" autocomplete="off" hidden>
+    <button id="call" disabled>Call the line</button>
+    <button id="mute" class="quiet" hidden>Mute my microphone</button>
+    <p id="status">Checking the line&hellip;</p>
+  </div>
+
+  <div id="scorecard" class="card">
+    <h2>Your scorecard</h2>
+    <pre id="scorecard-text"></pre>
+  </div>
+
+  <p class="phone" id="phone" hidden>Or dial <a id="phone-link"></a> from any phone.</p>
+
+  <ol>
+    <li>Allow the microphone when your browser asks.</li>
+    <li>He names a price. Say a lower one. Ask him why it costs what it costs.</li>
+    <li>Agree a price or walk away. Your scorecard appears here.</li>
+    <li>Call again. The line remembers you.</li>
+  </ol>
+</main>
+
+<script src="/static/vendor/twilio-voice-sdk-2.19.1.min.js"></script>
+<script>
+(function () {
+  var callButton = document.getElementById('call');
+  var muteButton = document.getElementById('mute');
+  var codeInput = document.getElementById('code');
+  var statusLine = document.getElementById('status');
+  var device = null, call = null, callSid = null;
+
+  function say(text, kind) { statusLine.textContent = text; statusLine.className = kind || ''; }
+
+  // A stable random id lets the line remember this browser between calls.
+  function visitorId() {
+    var id = null;
+    try { id = localStorage.getItem('haggle-visitor'); } catch (e) {}
+    if (!id || !/^[a-z0-9]{12,40}$/.test(id)) {
+      var bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      id = Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      try { localStorage.setItem('haggle-visitor', id); } catch (e) {}
+    }
+    return id;
+  }
+  var visitor = visitorId();
+
+  function idle(message, kind) {
+    call = null;
+    if (device) { try { device.destroy(); } catch (e) {} device = null; }
+    callButton.textContent = 'Call the line';
+    callButton.className = '';
+    callButton.disabled = false;
+    muteButton.hidden = true;
+    say(message || 'Ready when you are.', kind);
+  }
+
+  function showScorecard(tries) {
+    if (!callSid) return;
+    fetch('/scorecard?call=' + encodeURIComponent(callSid))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.ready) {
+          document.getElementById('scorecard-text').textContent = data.text;
+          document.getElementById('scorecard').style.display = 'block';
+          say('Call again to see who answers.');
+        } else if (tries > 0) {
+          setTimeout(function () { showScorecard(tries - 1); }, 1000);
+        }
+      })
+      .catch(function () {});
+  }
+
+  function startCall() {
+    callButton.disabled = true;
+    document.getElementById('scorecard').style.display = 'none';
+    say('Connecting…');
+    fetch('/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitor: visitor, code: codeInput.value })
+    })
+      .then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+      .then(function (result) {
+        if (!result.ok) throw new Error(result.data.error || 'Could not start the call.');
+        device = new Twilio.Device(result.data.token, { codecPreferences: ['opus', 'pcmu'] });
+        device.on('error', function (error) { idle(error.message || 'The call failed.', 'bad'); });
+        return device.connect();
+      })
+      .then(function (newCall) {
+        call = newCall;
+        callButton.textContent = 'Hang up';
+        callButton.className = 'stop';
+        callButton.disabled = false;
+        say('Ringing…');
+        call.on('accept', function () {
+          callSid = call.parameters && call.parameters.CallSid;
+          muteButton.hidden = false;
+          muteButton.textContent = 'Mute my microphone';
+          say('Connected. Start haggling.', 'live');
+        });
+        call.on('disconnect', function () {
+          idle('Call ended. Fetching your scorecard…');
+          showScorecard(12);
+        });
+        call.on('cancel', function () { idle('Call cancelled.'); });
+        call.on('error', function (error) { idle(error.message || 'The call failed.', 'bad'); });
+      })
+      .catch(function (error) {
+        var denied = error && (error.name === 'NotAllowedError' || /permission|denied/i.test(error.message || ''));
+        idle(denied ? 'The microphone is blocked. Allow it in your browser and try again.' : (error.message || 'Could not start the call.'), 'bad');
+      });
+  }
+
+  callButton.addEventListener('click', function () {
+    if (call) { call.disconnect(); } else { startCall(); }
+  });
+  muteButton.addEventListener('click', function () {
+    if (!call) return;
+    var muted = !call.isMuted();
+    call.mute(muted);
+    muteButton.textContent = muted ? 'Unmute my microphone' : 'Mute my microphone';
+  });
+
+  fetch('/web-config')
+    .then(function (r) { return r.json(); })
+    .then(function (config) {
+      if (config.phone) {
+        var link = document.getElementById('phone-link');
+        link.textContent = config.phone;
+        link.href = 'tel:' + config.phone.replace(/[^+\d]/g, '');
+        document.getElementById('phone').hidden = false;
+      }
+      if (!config.ready) {
+        say(config.phone ? 'Browser calling is off. Dial the number below.' : 'Browser calling is not set up on this server yet.', 'bad');
+        return;
+      }
+      codeInput.hidden = !config.needsCode;
+      idle();
+    })
+    .catch(function () { say('Could not reach the server.', 'bad'); });
+})();
+</script>
+</body>
+</html>
