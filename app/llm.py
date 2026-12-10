@@ -69,7 +69,7 @@ def caller_turn(state: str, heard: str) -> str:
 
     The caller's words go in tags, not after a "Caller:" label: a labelled
     transcript invites the model to label its own lines, and the phone then
-    reads "Mr. Hargrove:" aloud.
+    reads "Mr. Russo:" aloud.
     """
     return f"{state}\n<caller>{heard}</caller>"
 

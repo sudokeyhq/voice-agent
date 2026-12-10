@@ -120,7 +120,7 @@ def test_scorecard_text_is_plain_ascii_and_short():
     n.note_move("hedged_or_apologised")
     n.caller_offer(70)
     n.caller_offer(n.standing)
-    text = n.scorecard().to_sms("Call back to face Mr. Hargrove the landlord.")
+    text = n.scorecard().to_sms("Call back to face Mr. Russo the landlord.")
     assert text.isascii() and len(text) <= 480
     assert "Deal at" in text and "Score:" in text
 

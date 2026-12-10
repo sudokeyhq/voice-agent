@@ -160,7 +160,7 @@ async def twiml(request: Request) -> Response:
         "hints": opponent.hints,
     }
     attrs.update({name: value for name, value in config.RELAY_TUNING.items() if value})
-    voice = opponent.voice or VOICES.get(opponent.id, "")
+    voice = VOICES.get(opponent.id, "") or opponent.voice  # .env wins over the default
     if voice:
         attrs["voice"] = voice
     attr_text = " ".join(f"{name}={quoteattr(value)}" for name, value in attrs.items())

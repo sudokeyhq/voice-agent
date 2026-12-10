@@ -106,7 +106,7 @@ def test_full_merchant_call_then_landlord_picks_up(client):
     assert history.rounds == 1 and history.beaten("merchant")
     # Calling back: the next opponent answers.
     xml = twiml(client, sid="CA2")
-    assert params_from(xml)["opponent"] == "landlord" and "Hargrove" in xml
+    assert params_from(xml)["opponent"] == "landlord" and "Russo" in xml and 'voice="s2wvuS7SwITYg8dqsJdn"' in xml
 
 
 def test_hanging_up_mid_haggle_is_remembered(client):

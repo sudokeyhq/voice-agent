@@ -15,7 +15,7 @@ Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
 3. You agree a price or walk away. He tells you, in character, how low he
    would really have gone.
 4. A text arrives with your scorecard.
-5. You call back. The line remembers you. Beat Silas and **Mr. Hargrove the
+5. You call back. The line remembers you. Beat Silas and **Mr. Russo the
    landlord** picks up instead, raising your rent.
 
 ## The idea: the model plays the character, the server owns the truth
