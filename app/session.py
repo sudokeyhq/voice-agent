@@ -25,6 +25,9 @@ log = logging.getLogger("haggle.call")
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 _UNSPEAKABLE = re.compile(r"[*_#`~\[\]<>]")
+# Backstop for a rambling model: once a turn passes this many words, speech
+# stops at the end of the sentence. The prompt asks for far fewer.
+MAX_SPOKEN_WORDS = 45
 
 
 async def speech_pause(seconds: float) -> None:
@@ -140,13 +143,23 @@ class CallSession:
         started = time.monotonic()
         first_token_at = None
         said = ""
+        trimmed = False
         try:
             async for chunk in self.llm.respond(text):
                 chunk = _UNSPEAKABLE.sub("", chunk)
                 if not chunk:
                     continue
+                if trimmed:
+                    continue  # keep draining so any tool calls still run
                 if first_token_at is None:
                     first_token_at = time.monotonic() - started
+                if len(said.split()) >= MAX_SPOKEN_WORDS:
+                    # Finish the current sentence, drop the rest.
+                    cut = re.search(r"[.!?]", chunk)
+                    chunk = chunk[: cut.end()] if cut else ""
+                    trimmed = bool(cut) or said.rstrip()[-1:] in ".!?"
+                    if not chunk:
+                        continue
                 said += chunk
                 await self._send({"type": "text", "token": chunk, "last": False})
         except asyncio.CancelledError:
@@ -162,8 +175,9 @@ class CallSession:
         # One line per turn showing where the time went. "first word" is what
         # the caller feels; model_first_output lists each model call's delay.
         log.info(
-            "turn %d | first word %.2fs | total %.2fs | %s | caller: %r | reply: %r",
+            "turn %d | first word %.2fs | total %.2fs | %d words%s | %s | caller: %r | reply: %r",
             self.turns, first_token_at or 0, time.monotonic() - started,
+            len(said.split()), " (trimmed)" if trimmed else "",
             getattr(self.llm, "timing", {}) or "-", text, said.strip(),
         )
 
@@ -185,7 +199,7 @@ class CallSession:
         await self._finalize()
         # Give the speech time to play before returning the call to Twilio.
         words = len((last_line + " " + epilogue).split())
-        await speech_pause(words / 2.4 + 2.0)
+        await speech_pause(words / 2.7 + 1.0)
         await self._send({"type": "end"})
 
     async def _finalize(self) -> None:

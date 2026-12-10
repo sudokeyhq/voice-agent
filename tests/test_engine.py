@@ -142,6 +142,19 @@ def test_parting_line_names_what_was_heard_but_not_offered():
     assert "worked out what else I wanted" in quiet.epilogue()
 
 
+def test_note_move_without_a_move_asks_the_model_to_try_again():
+    n = Negotiation(MERCHANT)
+    result = n.dispatch("note_move", {})
+    assert result["decision"] == "error" and "asked_open_question" in result["instruction"]
+    assert n.events == []
+
+
+def test_every_result_reminds_the_model_to_be_brief():
+    n = Negotiation(MERCHANT)
+    assert "One sentence" in n.dispatch("caller_offer", {"amount": 40})["how_to_say_it"]
+    assert "One sentence" in n.dispatch("note_move", {"move": "gave_reason"})["how_to_say_it"]
+
+
 def test_dispatch_refuses_unknown_tools():
     assert Negotiation(MERCHANT).dispatch("set_price", {"amount": 1})["decision"] == "error"
 

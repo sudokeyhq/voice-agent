@@ -228,7 +228,15 @@ class Negotiation:
         if not self.is_open:
             return self._closed()
         if move not in MOVES:
-            return {"decision": "noted", "instruction": "Carry on in character."}
+            # Seen on a live call: the model sent note_move with no move at all.
+            return {
+                "decision": "error",
+                "instruction": (
+                    "note_move needs a move. Call it again with move set to one of: "
+                    + ", ".join(MOVES)
+                    + ". If none fits, reply in character without a tool."
+                ),
+            }
         self._log("move", move=move, trade_id=trade_id)
 
         if move == "asked_open_question":
@@ -326,14 +334,22 @@ class Negotiation:
     def dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Run a tool call from the model. Unknown tools are refused, not guessed."""
         if name == "caller_offer":
-            return self.caller_offer(args.get("amount"))
-        if name == "note_move":
-            return self.note_move(
+            result = self.caller_offer(args.get("amount"))
+        elif name == "note_move":
+            result = self.note_move(
                 str(args.get("move", "")), args.get("trade_id"), args.get("quote")
             )
-        if name == "end_call":
-            return self.end_call(str(args.get("reason", "caller_left")))
-        return {"decision": "error", "instruction": f"No such tool: {name}."}
+        elif name == "end_call":
+            result = self.end_call(str(args.get("reason", "caller_left")))
+        else:
+            return {"decision": "error", "instruction": f"No such tool: {name}."}
+        if result.get("decision") != "error":
+            # Repeated next to every result, where the model heeds it most.
+            result["how_to_say_it"] = (
+                "One sentence, 18 words at most, in character. Do not repeat "
+                "the reaction you already gave."
+            )
+        return result
 
     def state_line(self) -> str:
         """A one-line reminder sent with every caller turn."""

@@ -193,3 +193,42 @@ def test_browser_caller_gets_scorecard_and_is_remembered(client):
 
 def test_opponent_can_be_forced_for_testing(client):
     assert params_from(twiml(client, query="?opponent=landlord"))["opponent"] == "landlord"
+
+
+def test_a_rambling_model_is_cut_at_a_sentence_end_but_tools_still_run():
+    import asyncio
+
+    from app import session as session_module
+    from app.session import CallSession
+
+    ran = []
+
+    class Rambler:
+        timing = {}
+
+        async def respond(self, _text):
+            for sentence in range(12):
+                for word in f"Sentence number {sentence} goes on and on.".split():
+                    yield word + " "
+            ran.append("tool ran after the cut")
+
+        def note_interruption(self, _heard):
+            pass
+
+    async def run():
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        call = CallSession(send, Memory(":memory:"), require_token=False)
+        await call.handle({"type": "setup", "callSid": "CAr", "from": "+1555", "customParameters": {}})
+        call.llm = Rambler()
+        await call.handle({"type": "prompt", "voicePrompt": "hello", "last": True})
+        await call._turn
+        await call.close()
+        return "".join(m["token"] for m in sent if m["type"] == "text")
+
+    spoken = asyncio.run(run())
+    assert len(spoken.split()) <= session_module.MAX_SPOKEN_WORDS + 8
+    assert spoken.rstrip().endswith(".") and ran == ["tool ran after the cut"]
