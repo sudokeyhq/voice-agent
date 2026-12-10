@@ -40,7 +40,7 @@ class FakeStream:
         return gen()
 
     async def get_final_message(self):
-        return NS(content=self.blocks)
+        return NS(content=self.blocks, stop_reason="end_turn", usage=NS(output_tokens=0))
 
 
 class FakeMessages:
@@ -50,7 +50,10 @@ class FakeMessages:
 
     def stream(self, **kwargs):
         self.requests.append({**kwargs, "messages": list(kwargs["messages"])})
-        return FakeStream(self.turns.pop(0))
+        turn = self.turns.pop(0)
+        if isinstance(turn, Exception):
+            raise turn
+        return FakeStream(turn)
 
 
 def make(monkeypatch, turns):
@@ -105,6 +108,50 @@ def test_interruption_keeps_history_well_formed(monkeypatch):
     assert [m["role"] for m in model._history] == ["user", "assistant"]
     model.note_interruption("This compass")
     assert model._history[-1]["content"] == "This compass (the caller cut in here)"
+
+
+def test_empty_reply_is_retried_and_never_stored(monkeypatch):
+    model, _, fake = make(monkeypatch, [[], [text("Eh? Speak up, friend.")]])
+    assert asyncio.run(collect(model, "forty?")).strip() == "Eh? Speak up, friend."
+    assert len(fake.requests) == 2
+    assert [m["role"] for m in model._history] == ["user", "assistant"]
+
+
+def test_two_empty_replies_leave_no_placeholder_behind(monkeypatch):
+    model, _, fake = make(monkeypatch, [[], [], [text("A hundred and twenty.")]])
+    assert asyncio.run(collect(model, "forty?")) == ""
+    assert [m["role"] for m in model._history] == ["user"]
+    # The next caller turn still works, with both caller messages kept.
+    assert "twenty" in asyncio.run(collect(model, "hello?"))
+    assert [m["role"] for m in fake.requests[-1]["messages"]] == ["user", "user"]
+
+
+def test_cut_off_before_speaking_keeps_the_callers_words(monkeypatch):
+    model, _, _ = make(monkeypatch, [[text("Well now.")]])
+
+    async def run():
+        gen = model.respond("how about")
+        await gen.aclose()  # cancelled before the model said anything
+
+    asyncio.run(run())
+    assert model._history == [] or [m["role"] for m in model._history] == ["user"]
+
+
+def test_thinking_is_switched_off_and_falls_back_if_refused(monkeypatch):
+    import anthropic
+    import httpx
+
+    refusal = anthropic.BadRequestError(
+        "thinking: disabled is not supported for this model",
+        response=httpx.Response(400, request=httpx.Request("POST", "https://x")),
+        body=None,
+    )
+    model, _, fake = make(monkeypatch, [refusal, [text("Good day.")], [text("Again.")]])
+    assert asyncio.run(collect(model, "hello")).strip() == "Good day."
+    assert fake.requests[0]["thinking"] == {"type": "disabled"} and fake.requests[0]["max_tokens"] >= 1024
+    assert "thinking" not in fake.requests[1]
+    asyncio.run(collect(model, "hello again"))
+    assert "thinking" not in fake.requests[2]
 
 
 def test_missing_key_is_a_clear_error(monkeypatch):

@@ -77,28 +77,46 @@ class AnthropicLLM:
         self._state_line = state_line
         self._history: list[dict[str, Any]] = []
         self.timing: dict[str, Any] = {}
+        self._thinking_off = config.ANTHROPIC_THINKING == "disabled"
+
+    def _request(self):
+        kwargs: dict[str, Any] = dict(
+            model=config.ANTHROPIC_MODEL,
+            # Replies are kept short by the prompt. The ceiling is generous so
+            # that nothing the model does first can leave no room to speak.
+            max_tokens=1024,
+            system=self._system,
+            tools=self._tools,
+            messages=self._history,
+        )
+        if self._thinking_off:
+            # A phone call wants the first word fast, not a considered essay.
+            kwargs["thinking"] = {"type": "disabled"}
+        return self._client.messages.stream(**kwargs)
 
     async def respond(self, caller_text: str) -> AsyncIterator[str]:
+        from anthropic import BadRequestError
+
+        # Consecutive caller messages are fine: if an earlier turn was cut off
+        # before we said anything, its words are still here for the model.
         self._history.append(
             {"role": "user", "content": f"{self._state_line()}\nCaller: {caller_text}"}
         )
         started = time.monotonic()
         self.timing = {"model_calls": 0, "tool_calls": 0, "model_first_output": []}
         said_before = False
-        for _ in range(self.MAX_TOOL_ROUNDS):
+        rounds = 0
+        empty_retried = False
+        while rounds < self.MAX_TOOL_ROUNDS:
+            rounds += 1
             spoken = ""
-            committed = False
+            finished = False
+            final = None
             calls: list[Any] = []
             call_started = time.monotonic()
             self.timing["model_calls"] += 1
             try:
-                async with self._client.messages.stream(
-                    model=config.ANTHROPIC_MODEL,
-                    max_tokens=300,
-                    system=self._system,
-                    tools=self._tools,
-                    messages=self._history,
-                ) as stream:
+                async with self._request() as stream:
                     async for text in stream.text_stream:
                         if not text:
                             continue
@@ -113,25 +131,55 @@ class AnthropicLLM:
                         spoken += text
                         yield text
                     final = await stream.get_final_message()
-                content: list[dict[str, Any]] = []
-                for block in final.content:
-                    if block.type == "text" and block.text.strip():
-                        content.append({"type": "text", "text": block.text})
-                    elif block.type == "tool_use":
-                        calls.append(block)
-                        content.append(
-                            {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
-                        )
-                if content:
-                    self._history.append({"role": "assistant", "content": content})
-                    committed = True
+                finished = True
+            except BadRequestError as exc:
+                if self._thinking_off and "thinking" in str(exc).lower():
+                    log.warning("This model will not take thinking=disabled; continuing without it.")
+                    self._thinking_off = False
+                    rounds -= 1
+                    continue
+                raise
             finally:
-                # Cancelled mid-stream (the caller interrupted) or empty reply:
-                # keep the history well-formed with whatever was said.
-                if not committed:
-                    self._history.append({"role": "assistant", "content": spoken.strip() or "..."})
-            said_before = said_before or bool(spoken.strip())
+                # Cut off mid-sentence (the caller interrupted): remember what
+                # was said. If nothing was said, leave the history untouched;
+                # a placeholder here would teach the model to answer with nothing.
+                if not finished and spoken.strip():
+                    self._history.append({"role": "assistant", "content": spoken.strip()})
+
+            content: list[dict[str, Any]] = []
+            has_output = False
+            for block in final.content:
+                if block.type == "text":
+                    if block.text.strip():
+                        content.append({"type": "text", "text": block.text})
+                        has_output = True
+                elif block.type == "tool_use":
+                    calls.append(block)
+                    has_output = True
+                    content.append(
+                        {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
+                    )
+                elif block.type in ("thinking", "redacted_thinking"):
+                    # Must be returned unchanged alongside any tool call.
+                    content.append(block.model_dump(mode="json", exclude_none=True))
             self.timing["total"] = round(time.monotonic() - started, 2)
+
+            if not has_output:
+                usage = getattr(final, "usage", None)
+                log.warning(
+                    "Model returned nothing to say: stop_reason=%s blocks=%s output_tokens=%s",
+                    getattr(final, "stop_reason", "?"),
+                    [block.type for block in final.content],
+                    getattr(usage, "output_tokens", "?"),
+                )
+                if empty_retried:
+                    return
+                empty_retried = True
+                rounds -= 1
+                continue
+
+            self._history.append({"role": "assistant", "content": content})
+            said_before = said_before or bool(spoken.strip())
             if not calls:
                 return
             self.timing["tool_calls"] += len(calls)
@@ -246,8 +294,8 @@ class GeminiLLM:
             finally:
                 # Cancelled mid-stream (the caller interrupted) or empty reply:
                 # keep the history well-formed with whatever was said.
-                if not committed:
-                    self._history.append(self._text("model", spoken or "..."))
+                if not committed and spoken.strip():
+                    self._history.append(self._text("model", spoken))
             said_before = said_before or bool(spoken.strip())
             self.timing["total"] = round(time.monotonic() - started, 2)
             if not calls:
