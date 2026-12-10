@@ -144,3 +144,12 @@ def test_parting_line_names_what_was_heard_but_not_offered():
 
 def test_dispatch_refuses_unknown_tools():
     assert Negotiation(MERCHANT).dispatch("set_price", {"amount": 1})["decision"] == "error"
+
+
+def test_setup_script_accepts_a_pasted_url():
+    from scripts.twilio_setup import clean_host
+
+    assert clean_host("https://abc.ngrok-free.dev") == "abc.ngrok-free.dev"
+    assert clean_host("abc.ngrok-free.dev/") == "abc.ngrok-free.dev"
+    assert clean_host("https://abc.ngrok-free.dev/twiml") == "abc.ngrok-free.dev"
+    assert clean_host("localhost") == ""

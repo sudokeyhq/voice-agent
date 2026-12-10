@@ -2,8 +2,8 @@
 
     python -m scripts.twilio_setup YOUR-PUBLIC-HOST
 
-YOUR-PUBLIC-HOST is the hostname Twilio can reach, without https://, for
-example abc123.ngrok-free.app. Run it again whenever that hostname changes.
+YOUR-PUBLIC-HOST is the address Twilio can reach, for example
+abc123.ngrok-free.app (a leading https:// is fine). Run it again whenever that hostname changes.
 
 It needs TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in .env, and does three
 things:
@@ -27,11 +27,25 @@ APP_NAME = "The Haggle Line (browser calls)"
 KEY_NAME = "The Haggle Line"
 
 
+def clean_host(value: str) -> str:
+    """Accept 'host', 'https://host' or 'https://host/': return just the host."""
+    host = value.strip()
+    for prefix in ("https://", "http://", "wss://"):
+        if host.lower().startswith(prefix):
+            host = host[len(prefix):]
+    host = host.split("/")[0]
+    return host if "." in host and " " not in host else ""
+
+
 def main() -> int:
-    if len(sys.argv) != 2 or "/" in sys.argv[1]:
+    if len(sys.argv) != 2:
         print(__doc__)
         return 2
-    host = sys.argv[1].strip()
+    host = clean_host(sys.argv[1])
+    if not host:
+        print(f"That does not look like a hostname: {sys.argv[1]!r}\n"
+              "Give the address ngrok shows, for example abc123.ngrok-free.app")
+        return 2
     if not (config.TWILIO_ACCOUNT_SID and config.TWILIO_AUTH_TOKEN):
         print("Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in .env first.")
         return 1
