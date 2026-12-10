@@ -70,6 +70,8 @@ RELAY_TUNING = {
     attr: os.getenv(env, "").strip()
     for attr, env in {
         "transcriptionProvider": "TRANSCRIPTION_PROVIDER",  # Deepgram | Google
+        # Which English the recogniser expects, e.g. en-US, en-GB, en-IN.
+        "transcriptionLanguage": "TRANSCRIPTION_LANGUAGE",
         "speechModel": "SPEECH_MODEL",
         "turnDetection": "TURN_DETECTION",  # true | false
         "eotThreshold": "EOT_THRESHOLD",  # 0.5 to 0.9; lower replies sooner

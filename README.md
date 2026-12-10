@@ -21,7 +21,7 @@ Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
 ## The idea: the model plays the character, the server owns the truth
 
 The language model never decides a price. It reports what the caller did
-through three tools, and a deterministic engine decides what the opponent may
+through a few tools, and a deterministic engine decides what the opponent may
 do next.
 
 ```mermaid
@@ -38,6 +38,7 @@ flowchart LR
 | Tool the model calls | When | What the engine does |
 |---|---|---|
 | `caller_offer(amount)` | The caller names a number or says yes | Accepts, counters with a smaller concession each time, or refuses |
+| `no_move()` | Small talk, half a sentence, an unclear number | Nothing changes |
 | `note_move(move, trade_id)` | The caller asks a question, gives a reason, offers a trade, threatens to leave, apologises, is rude | Reveals a hidden interest, lowers the limit for a real trade, adjusts mood |
 | `end_call(reason)` | The caller gives up | Closes the round |
 
@@ -47,6 +48,8 @@ What the engine guarantees, whatever the model says:
 - Concessions shrink, and repeating a number earns half of what a new argument earns.
 - Apologising for your offer makes the opponent concede less.
 - A timid offer is accepted at once, and the parting line shows what it cost.
+- A number that does not fit the conversation (speech recognition hearing
+  "sixteen seventy" as "$15.70") is confirmed with the caller before it counts.
 - The scorecard is computed from logged events, not from the model's opinion.
 
 Deal score = (opening price − final price) ÷ (opening price − best possible price).
@@ -123,12 +126,14 @@ country you are texting before relying on this.
 Every turn logs where its time went:
 
 ```
-turn 3 | first word 0.41s | total 1.30s | {'model_calls': 2, 'tool_calls': 1, 'model_first_output': [0.41, 0.38], ...}
+turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_calls': 1, 'model_seconds': [0.48, 0.71], ...}
 ```
 
-- **React, then decide.** The character says a short reaction before calling
-  a tool, so the caller hears a voice after one model call while the engine
-  works out the price.
+- **Report, then speak.** Each turn is two short model calls: the first is
+  forced to report the caller's move through a tool and says nothing, the
+  second speaks knowing the engine's answer. An earlier version let the
+  character react before the tool ran; it was faster to the first word but
+  produced lines the engine then contradicted.
 - **Model choice.** `ANTHROPIC_MODEL` defaults to Claude Haiku, the fastest
   Claude model. With Gemini, `GEMINI_THINKING_LEVEL` trades reasoning time
   for a faster first word.
@@ -143,7 +148,7 @@ turn 3 | first word 0.41s | total 1.30s | {'model_calls': 2, 'tool_calls': 1, 'm
 pytest
 ```
 
-47 tests: the engine's guarantees, a full call over a real WebSocket using the
+51 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 

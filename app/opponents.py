@@ -48,6 +48,7 @@ class Opponent:
     voice: str = ""  # Conversation Relay voice; empty = provider default
     hints: str = ""
     start_mood: int = 60
+    sane_min: int = 0  # a caller number below this was probably misheard
     pressure_style: str = ""
     lesson: str = ""  # which real-life mistake this opponent trains against
 
@@ -123,7 +124,8 @@ MERCHANT = Opponent(
         "dollars for the right customer. Come back when you are ready to "
         "bargain."
     ),
-    hints="compass, Silas, dollars, cash, deal",
+    hints="compass, Silas, dollars, cash, deal, final sale, no returns, forty, fifty, sixty, seventy, eighty, ninety, a hundred",
+    sane_min=5,
     lesson="Anchoring low and making the other side justify their price.",
 )
 
@@ -190,7 +192,12 @@ LANDLORD = Opponent(
         "Then we've nothing agreed. For what it's worth, the right tenant "
         "could have had {floor} a month. Good day."
     ),
-    hints="lease, rent, Hargrove, tenant, months, deposit",
+    hints=(
+        "lease, rent, Hargrove, tenant, months, two-year lease, automatic transfer, "
+        "fifteen hundred, fifteen fifty, sixteen hundred, sixteen fifty, sixteen seventy, "
+        "seventeen hundred, seventeen fifty, eighteen hundred"
+    ),
+    sane_min=1000,
     start_mood=50,
     pressure_style=(
         "Use pressure a calm caller can withstand: talk as if it is decided, "

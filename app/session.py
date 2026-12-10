@@ -115,6 +115,7 @@ class CallSession:
             self.negotiation.tool_specs(),
             self.negotiation.dispatch,
             self.negotiation.state_line,
+            speaker=opponent.name,
         )
         self._watchdog = asyncio.create_task(self._time_limit())
         log.info("Call %s: %s vs %s", self.call_sid, self.caller[:5] + "...", opponent.id)
@@ -154,12 +155,13 @@ class CallSession:
                 if first_token_at is None:
                     first_token_at = time.monotonic() - started
                 if len(said.split()) >= MAX_SPOKEN_WORDS:
-                    # Finish the current sentence, drop the rest.
-                    cut = re.search(r"[.!?]", chunk)
-                    chunk = chunk[: cut.end()] if cut else ""
-                    trimmed = bool(cut) or said.rstrip()[-1:] in ".!?"
-                    if not chunk:
+                    # Past the limit: finish the current sentence, drop the rest.
+                    if said.rstrip()[-1:] in ".!?":
+                        trimmed = True
                         continue
+                    cut = re.search(r"[.!?]", chunk)
+                    if cut:
+                        chunk, trimmed = chunk[: cut.end()], True
                 said += chunk
                 await self._send({"type": "text", "token": chunk, "last": False})
         except asyncio.CancelledError:

@@ -59,7 +59,7 @@ class FakeMessages:
 def make(monkeypatch, turns):
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key")
     negotiation = Negotiation(MERCHANT)
-    model = llm.AnthropicLLM("system", negotiation.tool_specs(), negotiation.dispatch, negotiation.state_line)
+    model = llm.AnthropicLLM("system", negotiation.tool_specs(), negotiation.dispatch, negotiation.state_line, speaker="Silas")
     fake = FakeMessages(turns)
     model._client = NS(messages=fake)
     return model, negotiation, fake
@@ -69,19 +69,22 @@ async def collect(model, said):
     return "".join([chunk async for chunk in model.respond(said)])
 
 
-def test_reaction_then_tool_then_reply(monkeypatch):
+def test_report_first_then_speak_once(monkeypatch):
     model, negotiation, fake = make(monkeypatch, [
-        [text("Forty dollars, you say."), tool("caller_offer", amount=40)],
+        [text("Eighteen hundred stands!"), tool("caller_offer", amount=40)],  # stray text is never spoken
         [text("99 dollars, and that is a gift.")],
     ])
     said = asyncio.run(collect(model, "forty"))
-    assert said.split() == "Forty dollars, you say. 99 dollars, and that is a gift.".split()
+    assert said.split() == "99 dollars, and that is a gift.".split()
     assert negotiation.caller_last == 40 and negotiation.standing == 99
     first, second = fake.requests
+    assert first["tool_choice"] == {"type": "any"} and second["tool_choice"] == {"type": "none"}
     assert first["tools"][0]["input_schema"]["required"] == ["amount"]
     assert first["messages"][0]["content"].startswith("[state: your price 120 dollars")
-    # The second request carries the tool call and its matching result.
-    assert second["messages"][-2]["content"][-1]["id"] == "toolu_caller_offer"
+    assert "<caller>forty</caller>" in first["messages"][0]["content"]
+    # The second request carries the tool call and its matching result, and
+    # the unspoken text is not in the history.
+    assert [b["type"] for b in second["messages"][-2]["content"]] == ["tool_use"]
     result = second["messages"][-1]["content"][0]
     assert result["tool_use_id"] == "toolu_caller_offer"
     assert json.loads(result["content"])["your_price"] == 99
@@ -89,14 +92,27 @@ def test_reaction_then_tool_then_reply(monkeypatch):
     assert model.timing["model_calls"] == 2 and model.timing["tool_calls"] == 1
 
 
-def test_plain_chat_needs_one_model_call(monkeypatch):
-    model, _, fake = make(monkeypatch, [[text("It sailed round the Cape, friend.")]])
-    asyncio.run(collect(model, "tell me about it"))
-    assert len(fake.requests) == 1 and model.timing["tool_calls"] == 0
+def test_small_talk_reports_no_move_and_changes_nothing(monkeypatch):
+    model, negotiation, _ = make(monkeypatch, [
+        [tool("no_move")], [text("It sailed round the Cape, friend.")],
+    ])
+    assert "Cape" in asyncio.run(collect(model, "tell me about it"))
+    assert negotiation.events == [] and negotiation.standing == 120
+
+
+def test_spoken_name_label_is_removed(monkeypatch):
+    model, _, _ = make(monkeypatch, [
+        [tool("no_move")], [text("Silas: A fine morning for a bargain.")],
+    ])
+    said = asyncio.run(collect(model, "good morning"))
+    assert said.split() == "A fine morning for a bargain.".split()
+    assert "Silas:" not in model._history[-1]["content"][0]["text"]
 
 
 def test_interruption_keeps_history_well_formed(monkeypatch):
-    model, _, _ = make(monkeypatch, [[text("This compass sailed with a captain.")]])
+    model, _, _ = make(monkeypatch, [
+        [tool("no_move")], [text("This compass sailed with a captain.")],
+    ])
 
     async def run():
         gen = model.respond("tell me more")
@@ -104,54 +120,67 @@ def test_interruption_keeps_history_well_formed(monkeypatch):
         await gen.aclose()  # what cancelling the turn does
         return first
 
-    assert asyncio.run(run()) == "This "
-    assert [m["role"] for m in model._history] == ["user", "assistant"]
+    assert "This" in asyncio.run(run())
+    assert [m["role"] for m in model._history] == ["user", "assistant", "user", "assistant"]
     model.note_interruption("This compass")
     assert model._history[-1]["content"] == "This compass (the caller cut in here)"
 
 
 def test_empty_reply_is_retried_and_never_stored(monkeypatch):
-    model, _, fake = make(monkeypatch, [[], [text("Eh? Speak up, friend.")]])
+    model, _, fake = make(monkeypatch, [[tool("no_move")], [], [text("Eh? Speak up, friend.")]])
     assert asyncio.run(collect(model, "forty?")).strip() == "Eh? Speak up, friend."
-    assert len(fake.requests) == 2
-    assert [m["role"] for m in model._history] == ["user", "assistant"]
+    assert len(fake.requests) == 3
+    assert [m["role"] for m in model._history] == ["user", "assistant", "user", "assistant"]
 
 
 def test_two_empty_replies_leave_no_placeholder_behind(monkeypatch):
-    model, _, fake = make(monkeypatch, [[], [], [text("A hundred and twenty.")]])
+    model, _, fake = make(monkeypatch, [[], [], [tool("no_move")], [text("A hundred and twenty.")]])
     assert asyncio.run(collect(model, "forty?")) == ""
     assert [m["role"] for m in model._history] == ["user"]
     # The next caller turn still works, with both caller messages kept.
     assert "twenty" in asyncio.run(collect(model, "hello?"))
-    assert [m["role"] for m in fake.requests[-1]["messages"]] == ["user", "user"]
+    assert [m["role"] for m in fake.requests[2]["messages"]] == ["user", "user"]
 
 
 def test_cut_off_before_speaking_keeps_the_callers_words(monkeypatch):
-    model, _, _ = make(monkeypatch, [[text("Well now.")]])
+    model, _, _ = make(monkeypatch, [[tool("no_move")], [text("Well now.")]])
 
     async def run():
         gen = model.respond("how about")
         await gen.aclose()  # cancelled before the model said anything
 
     asyncio.run(run())
-    assert model._history == [] or [m["role"] for m in model._history] == ["user"]
+    assert [m["role"] for m in model._history] in ([], ["user"])  # never a placeholder reply
 
 
-def test_thinking_is_switched_off_and_falls_back_if_refused(monkeypatch):
+def bad_request(message):
     import anthropic
     import httpx
 
-    refusal = anthropic.BadRequestError(
-        "thinking: disabled is not supported for this model",
+    return anthropic.BadRequestError(
+        message,
         response=httpx.Response(400, request=httpx.Request("POST", "https://x")),
         body=None,
     )
-    model, _, fake = make(monkeypatch, [refusal, [text("Good day.")], [text("Again.")]])
+
+
+def test_thinking_is_switched_off_and_falls_back_if_refused(monkeypatch):
+    model, _, fake = make(monkeypatch, [
+        bad_request("thinking: disabled is not supported for this model"),
+        [tool("no_move")], [text("Good day.")],
+    ])
     assert asyncio.run(collect(model, "hello")).strip() == "Good day."
     assert fake.requests[0]["thinking"] == {"type": "disabled"} and fake.requests[0]["max_tokens"] >= 1024
-    assert "thinking" not in fake.requests[1]
-    asyncio.run(collect(model, "hello again"))
-    assert "thinking" not in fake.requests[2]
+    assert "thinking" not in fake.requests[1] and "thinking" not in fake.requests[2]
+
+
+def test_falls_back_to_free_choice_if_forced_report_is_refused(monkeypatch):
+    model, negotiation, fake = make(monkeypatch, [
+        bad_request("tool_choice: any is not supported here"),
+        [tool("caller_offer", amount=40)], [text("99 dollars.")],
+    ])
+    assert "99" in asyncio.run(collect(model, "forty"))
+    assert "tool_choice" not in fake.requests[1] and negotiation.standing == 99
 
 
 def test_missing_key_is_a_clear_error(monkeypatch):

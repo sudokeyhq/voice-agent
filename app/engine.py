@@ -57,6 +57,7 @@ class Negotiation:
         self._hedge_penalty = False
         self._reason_bonus = False
         self._moved_since_caller_offer = True
+        self._unconfirmed: int | None = None
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -166,6 +167,25 @@ class Negotiation:
             return self._hold("You did not catch the number. Ask them to repeat it.")
         if amount <= 0:
             return self._hold("That was not a serious number. Ask for a real offer.")
+        # Speech recognition mangles numbers ("sixteen seventy" -> "$15.70").
+        # A figure far outside the range, or one below the caller's own last
+        # offer, is checked with the caller once before it counts.
+        suspicious = amount < self.opp.sane_min or (
+            self.caller_last is not None and amount < self.caller_last
+        )
+        if suspicious and self._unconfirmed != amount:
+            self._unconfirmed = amount
+            self._log("confirm_number", amount=amount)
+            return {
+                "decision": "confirm",
+                "your_price": self.standing,
+                "instruction": (
+                    f"You heard {amount}, which does not fit the conversation, so "
+                    "you probably misheard. It does not count yet. Ask them, in "
+                    "character, to say their number once more."
+                ),
+            }
+        self._unconfirmed = None
 
         raised = self.caller_last is not None and amount > self.caller_last
         if raised and not self._moved_since_caller_offer:
@@ -341,6 +361,16 @@ class Negotiation:
             )
         elif name == "end_call":
             result = self.end_call(str(args.get("reason", "caller_left")))
+        elif name == "no_move":
+            result = self._closed() if not self.is_open else {
+                "decision": "chat",
+                "your_price": self.standing,
+                "mood": self._mood_word(),
+                "instruction": (
+                    "Nothing has changed. Answer what they said, in character. "
+                    "Your price is unchanged; do not offer less."
+                ),
+            }
         else:
             return {"decision": "error", "instruction": f"No such tool: {name}."}
         if result.get("decision") != "error":
@@ -415,6 +445,16 @@ class Negotiation:
                     },
                     "required": ["move"],
                 },
+            },
+            {
+                "name": "no_move",
+                "description": (
+                    "Call when nothing the caller said changes the negotiation: "
+                    "small talk, an unfinished sentence, a request to repeat, a "
+                    "question about a condition they have not committed to, or "
+                    "a number you could not make out."
+                ),
+                "parameters": {"type": "object", "properties": {}},
             },
             {
                 "name": "end_call",

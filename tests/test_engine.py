@@ -155,6 +155,26 @@ def test_every_result_reminds_the_model_to_be_brief():
     assert "One sentence" in n.dispatch("note_move", {"move": "gave_reason"})["how_to_say_it"]
 
 
+def test_misheard_numbers_are_checked_once_before_they_count():
+    n = Negotiation(LANDLORD)
+    n.caller_offer(1650)
+    price = n.standing
+    # "sixteen seventy" heard as 1570: lower than their own last offer.
+    assert n.caller_offer(1570)["decision"] == "confirm"
+    assert n.caller_last == 1650 and n.standing == price
+    # Said again, it is taken at face value.
+    assert n.caller_offer(1570)["decision"] != "confirm" and n.caller_last == 1570
+    # "$16.50" is far outside any rent.
+    assert Negotiation(LANDLORD).caller_offer(16.5)["decision"] == "confirm"
+
+
+def test_no_move_changes_nothing():
+    n = Negotiation(MERCHANT)
+    result = n.dispatch("no_move", {})
+    assert result["decision"] == "chat" and n.events == [] and n.standing == 120
+    assert "no_move" in [t["name"] for t in n.tool_specs()]
+
+
 def test_dispatch_refuses_unknown_tools():
     assert Negotiation(MERCHANT).dispatch("set_price", {"amount": 1})["decision"] == "error"
 
