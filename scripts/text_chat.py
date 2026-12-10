@@ -42,8 +42,12 @@ async def main() -> None:
         "customParameters": {"opponent": opponent.id, "greeting": greeting},
     })
     print(f"\n[{opponent.name} {opponent.title} picks up]\n{greeting}\n")
+    seen = 0
     while not ended.is_set():
-        line = await asyncio.to_thread(input, "you> ")
+        try:
+            line = await asyncio.to_thread(input, "you> ")
+        except EOFError:
+            break
         if line.strip().lower() in ("quit", "exit"):
             break
         if not line.strip():
@@ -51,6 +55,12 @@ async def main() -> None:
         await session.handle({"type": "prompt", "voicePrompt": line, "last": True})
         while session._turn and not session._turn.done():
             await asyncio.sleep(0.05)
+        # What the engine logged this turn: the tools the model chose to call.
+        events = session.negotiation.events
+        for event in events[seen:]:
+            detail = ", ".join(f"{k}={v}" for k, v in event.items() if k not in ("t", "kind") and v is not None)
+            print(f"   [engine: {event['kind']}{' ' + detail if detail else ''}]")
+        seen = len(events)
         if session._closing:
             # The real line waits for the speech to finish; the terminal need not.
             await asyncio.sleep(0.2)

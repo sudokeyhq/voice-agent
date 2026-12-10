@@ -125,5 +125,22 @@ def test_scorecard_text_is_plain_ascii_and_short():
     assert "Deal at" in text and "Score:" in text
 
 
+def test_hedge_quote_reaches_the_scorecard():
+    n = Negotiation(MERCHANT)
+    n.dispatch("note_move", {"move": "hedged_or_apologised", "quote": "I feel 70 would be apt"})
+    n.caller_offer(70)
+    assert '- Hedged 1x: "I feel 70 would be apt"' in n.scorecard().notes
+
+
+def test_parting_line_names_what_was_heard_but_not_offered():
+    n = Negotiation(LANDLORD)
+    n.note_move("asked_open_question")  # hears about the empty flat
+    n.caller_offer(1800)
+    assert "if you had signed for longer" in n.epilogue()
+    quiet = Negotiation(LANDLORD)
+    quiet.caller_offer(1800)
+    assert "worked out what else I wanted" in quiet.epilogue()
+
+
 def test_dispatch_refuses_unknown_tools():
     assert Negotiation(MERCHANT).dispatch("set_price", {"amount": 1})["decision"] == "error"

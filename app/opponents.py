@@ -22,6 +22,7 @@ class Interest:
     label: str  # shown on the scorecard
     slip: str  # what the opponent lets slip when asked a good question
     trade: str  # what the caller can offer to address it
+    regret: str  # parting line when they heard it and did not offer it
     value: int  # how far it moves the opponent's limit
 
 
@@ -74,6 +75,7 @@ MERCHANT = Opponent(
             label="He needed cash today",
             slip="The stall rent is due tonight, so today of all days you want to argue.",
             trade="paying in cash right now, today",
+            regret="if you had put cash in my hand today",
             value=8,
         ),
         Interest(
@@ -81,6 +83,7 @@ MERCHANT = Opponent(
             label="He had a second compass he couldn't shift",
             slip="I have its twin under the table gathering dust; nobody buys two.",
             trade="buying both compasses, or taking the second one as well",
+            regret="if you had taken the twin off my hands as well",
             value=7,
         ),
     ),
@@ -134,13 +137,15 @@ LANDLORD = Opponent(
             label="He dreaded an empty flat",
             slip="The last time a flat of mine sat empty it cost me two months, and I am too old for viewings.",
             trade="signing a longer lease, eighteen months or two years",
+            regret="if you had signed for longer",
             value=50,
         ),
         Interest(
             id="low_hassle",
             label="He wanted a tenant who never rings him",
             slip="Half my week goes on tenants ringing about dripping taps and late payments.",
-            trade="paying by automatic transfer and handling small repairs themselves",
+            trade="paying by automatic transfer, or handling small repairs themselves",
+            regret="if you had offered automatic payments and to fix your own dripping taps",
             value=30,
         ),
     ),

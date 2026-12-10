@@ -120,7 +120,7 @@ turn 3 | first word 0.41s | total 1.30s | {'model_calls': 2, 'tool_calls': 1, 'm
 pytest
 ```
 
-32 tests: the engine's guarantees, a full call over a real WebSocket using the
+34 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 

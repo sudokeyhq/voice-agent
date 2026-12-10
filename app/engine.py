@@ -46,6 +46,7 @@ class Negotiation:
         self.concessions = 0
         self.walk_threats = 0
         self.hedges = 0
+        self.hedge_quote = ""  # the caller's own words, for the scorecard
         self.reasons = 0
         self.open_questions = 0
         self.bid_against_self = 0
@@ -130,9 +131,9 @@ class Negotiation:
             "is_final_price": at_limit,
             "mood": self._mood_word(),
             "instruction": (
-                f"Your price is now {self.standing} {self.opp.unit}. Say that "
-                "number and nothing lower."
-                + (" This is your last price; say so." if at_limit else "")
+                f"Your new price is {self.standing} {self.opp.unit}. Give it in "
+                "your own words, in character; never offer less."
+                + (" It is your last price; make that plain." if at_limit else "")
                 + (f" {note}" if note else "")
             ),
         }
@@ -143,7 +144,8 @@ class Negotiation:
             "your_price": self.standing,
             "mood": self._mood_word(),
             "instruction": (
-                f"Do not move. Your price stays {self.standing} {self.opp.unit}. {note}"
+                f"Your price is unchanged at {self.standing} {self.opp.unit}; "
+                f"offer nothing lower, and do not recite the figure unless asked. {note}"
             ),
         }
 
@@ -219,7 +221,9 @@ class Negotiation:
         self._concede_to(nxt)
         return self._counter("Their offer is too low to accept.")
 
-    def note_move(self, move: str, trade_id: str | None = None) -> dict[str, Any]:
+    def note_move(
+        self, move: str, trade_id: str | None = None, quote: str | None = None
+    ) -> dict[str, Any]:
         """The caller did something other than name a price."""
         if not self.is_open:
             return self._closed()
@@ -240,7 +244,7 @@ class Negotiation:
                         "instruction": (
                             "They asked a good question. Let this slip, in your "
                             f"own words, as a complaint: \"{interest.slip}\" "
-                            "Do not change your price."
+                            "Your price has not changed; no need to repeat it."
                         ),
                     }
             return self._hold("You have nothing more to reveal. Answer in character.")
@@ -285,6 +289,8 @@ class Negotiation:
 
         if move == "hedged_or_apologised":
             self.hedges += 1
+            if quote and not self.hedge_quote:
+                self.hedge_quote = " ".join(str(quote).split())[:40]
             self._hedge_penalty = True
             return self._hold("You sense they are unsure of themselves. Press your advantage.")
 
@@ -322,7 +328,9 @@ class Negotiation:
         if name == "caller_offer":
             return self.caller_offer(args.get("amount"))
         if name == "note_move":
-            return self.note_move(str(args.get("move", "")), args.get("trade_id"))
+            return self.note_move(
+                str(args.get("move", "")), args.get("trade_id"), args.get("quote")
+            )
         if name == "end_call":
             return self.end_call(str(args.get("reason", "caller_left")))
         return {"decision": "error", "instruction": f"No such tool: {name}."}
@@ -364,11 +372,14 @@ class Negotiation:
                     "Call when the caller does something other than name a "
                     "price. asked_open_question: asks about you, your "
                     "situation or why the price is what it is. offered_trade: "
-                    "offers a condition instead of money (set trade_id). "
+                    "commits to a condition instead of money (set trade_id); a "
+                    "vague promise does not count. "
                     "gave_reason: gives evidence or a comparison for a lower "
                     "price. threatened_walk_away: says they will leave or go "
                     "elsewhere. hedged_or_apologised: apologises for asking, "
-                    "or wraps a request in 'sorry', 'if it's okay', 'maybe'. "
+                    "asks permission for their own offer, or softens their "
+                    "number with 'sorry', 'if it's okay', 'maybe', 'I feel' "
+                    "(set quote). "
                     "showed_empathy: acknowledges your position or feelings. "
                     "was_rude: insults you."
                 ),
@@ -380,6 +391,10 @@ class Negotiation:
                             "type": "string",
                             "enum": trades,
                             "description": f"Only with offered_trade. {trade_help}.",
+                        },
+                        "quote": {
+                            "type": "string",
+                            "description": "Only with hedged_or_apologised: the caller's hedging words, verbatim, six words at most.",
                         },
                     },
                     "required": ["move"],
@@ -430,7 +445,8 @@ class Negotiation:
             f"{'+' if found else '-'} Found {found} of {len(opp.interests)} hidden interests"
         )
         if self.hedges:
-            notes.append(f"- Apologised or hedged {self.hedges} time{'s' if self.hedges > 1 else ''}")
+            said = f': "{self.hedge_quote}"' if self.hedge_quote else ""
+            notes.append(f"- Hedged {self.hedges}x{said}")
         if self.bid_against_self:
             notes.append("- Raised your own offer while they stood still")
         if not self.hedges and not self.bid_against_self:
@@ -474,6 +490,9 @@ class Negotiation:
         if self.status == "deal" and self.final is not None:
             if self.final <= opp.best_floor:
                 missed = "You got everything I had to give."
+            elif untold := [i for i in opp.interests if i.id not in self.traded and i.id in self.discovered]:
+                # He told them what he wanted and they did not offer it.
+                missed = f"I had {opp.best_floor} in me, {untold[0].regret}."
             elif any(i.id not in self.traded for i in opp.interests):
                 missed = (
                     f"I had {opp.best_floor} in me, if you had worked out what "
