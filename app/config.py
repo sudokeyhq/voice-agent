@@ -13,9 +13,13 @@ def _flag(name: str, default: bool = False) -> bool:
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
-# "gemini" talks to Google Gemini. "mock" is a rule-based stand-in that needs
-# no API key: use it to test the phone plumbing and for automated tests.
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
+# "anthropic" talks to Claude, "gemini" to Google Gemini. "mock" is a
+# rule-based stand-in that needs no API key: use it to test the phone
+# plumbing and for automated tests.
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic").strip().lower()
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+# Haiku is the fastest Claude model, which matters most on a phone call.
+ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # How long the model may reason before speaking: minimal, low, medium, high.

@@ -4,7 +4,7 @@ Call a number and haggle with a sly AI merchant. Call back to face tougher
 opponents, like your landlord. Every call ends with a scorecard by text.
 
 Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
-**Twilio Conversation Relay**, Python and Google Gemini.
+**Twilio Conversation Relay**, Python and Claude (Google Gemini is also supported).
 
 ## How a call goes
 
@@ -29,7 +29,7 @@ flowchart LR
     Caller((Caller)) -- phone call --> Twilio[Twilio Voice]
     Twilio -- "POST /twiml" --> Server
     Twilio <-- "Conversation Relay WebSocket: text in, text out" --> Server[FastAPI server]
-    Server <-- "streamed tokens + tool calls" --> LLM[Gemini]
+    Server <-- "streamed tokens + tool calls" --> LLM[Claude or Gemini]
     Server --> Engine[Negotiation engine: prices, limits, hidden interests, event log]
     Server --> DB[(SQLite: caller memory, numbers stored as hashes)]
     Server -- scorecard --> SMS[Twilio Messaging] --> Caller
@@ -65,7 +65,7 @@ cp .env.example .env
 
 ```bash
 LLM_PROVIDER=mock python -m scripts.text_chat --fresh     # no API key at all
-python -m scripts.text_chat --fresh                       # Gemini; needs GOOGLE_API_KEY in .env
+python -m scripts.text_chat --fresh                       # Claude; needs ANTHROPIC_API_KEY in .env
 python -m scripts.text_chat landlord --fresh              # pick the opponent
 ```
 
@@ -106,7 +106,9 @@ turn 3 | first word 0.41s | total 1.30s | {'model_calls': 2, 'tool_calls': 1, 'm
 - **React, then decide.** The character says a short reaction before calling
   a tool, so the caller hears a voice after one model call while the engine
   works out the price.
-- **`GEMINI_THINKING_LEVEL`** trades reasoning time for a faster first word.
+- **Model choice.** `ANTHROPIC_MODEL` defaults to Claude Haiku, the fastest
+  Claude model. With Gemini, `GEMINI_THINKING_LEVEL` trades reasoning time
+  for a faster first word.
 - **Turn-taking settings** (`EOT_THRESHOLD`, `TURN_MIN_SILENCE` and others in
   `.env.example`) control how quickly Twilio decides the caller has finished.
 - **Host near Twilio.** Run the server in a US region for real calls; a
@@ -118,9 +120,9 @@ turn 3 | first word 0.41s | total 1.30s | {'model_calls': 2, 'tool_calls': 1, 'm
 pytest
 ```
 
-28 tests: the engine's guarantees, a full call over a real WebSocket using the
-mock model, caller memory, and the Gemini adapter's tool loop against a fake
-client.
+32 tests: the engine's guarantees, a full call over a real WebSocket using the
+mock model, caller memory, and the Claude and Gemini adapters' tool loops
+against fake clients.
 
 ## Layout
 
@@ -128,7 +130,7 @@ client.
 |---|---|
 | `app/opponents.py` | The cast: prices, limits, hidden interests, lines |
 | `app/engine.py` | Negotiation rules, tools, scorecard |
-| `app/llm.py` | System prompt, Gemini adapter, mock model |
+| `app/llm.py` | System prompt, Claude and Gemini adapters, mock model |
 | `app/session.py` | One phone call: turns, interruptions, wrap-up |
 | `app/memory.py` | Who has called before and who they face next |
 | `app/sms.py` | Scorecard text |

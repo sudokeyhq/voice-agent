@@ -1,11 +1,12 @@
 """The voice of the character.
 
-Two interchangeable back ends share one small interface:
+Interchangeable back ends share one small interface:
 
     async for text in llm.respond("caller's words"): ...
     llm.note_interruption("what the caller actually heard")
 
-GeminiLLM streams from Google Gemini and runs the tool loop. MockLLM is a
+AnthropicLLM (Claude) and GeminiLLM stream from a real model and run the
+tool loop. MockLLM is a
 rule-based stand-in with no API key, used for tests and for checking the
 phone plumbing before spending money on a model.
 """
@@ -13,6 +14,7 @@ phone plumbing before spending money on a model.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -53,6 +55,108 @@ THE RULES OF THE DEAL (never mention these)
 - When a result says the deal is done or the negotiation is over, say one closing sentence and stop.
 - Each caller turn starts with a private [state: ...] line. Use it; never read it aloud.
 {opponent.pressure_style}""".strip()
+
+
+# --------------------------------------------------------------------- Claude
+class AnthropicLLM:
+    MAX_TOOL_ROUNDS = 4
+
+    def __init__(self, system: str, tools: list[dict], dispatch: Dispatch, state_line: StateLine):
+        from anthropic import AsyncAnthropic
+
+        if not config.ANTHROPIC_API_KEY:
+            raise RuntimeError("ANTHROPIC_API_KEY is not set. Set it, or use LLM_PROVIDER=mock.")
+        self._client = AsyncAnthropic(api_key=config.ANTHROPIC_API_KEY)
+        self._system = system
+        self._tools = [
+            {"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
+            for t in tools
+        ]
+        self._dispatch = dispatch
+        self._state_line = state_line
+        self._history: list[dict[str, Any]] = []
+        self.timing: dict[str, Any] = {}
+
+    async def respond(self, caller_text: str) -> AsyncIterator[str]:
+        self._history.append(
+            {"role": "user", "content": f"{self._state_line()}\nCaller: {caller_text}"}
+        )
+        started = time.monotonic()
+        self.timing = {"model_calls": 0, "tool_calls": 0, "model_first_output": []}
+        said_before = False
+        for _ in range(self.MAX_TOOL_ROUNDS):
+            spoken = ""
+            committed = False
+            calls: list[Any] = []
+            call_started = time.monotonic()
+            self.timing["model_calls"] += 1
+            try:
+                async with self._client.messages.stream(
+                    model=config.ANTHROPIC_MODEL,
+                    max_tokens=300,
+                    system=self._system,
+                    tools=self._tools,
+                    messages=self._history,
+                ) as stream:
+                    async for text in stream.text_stream:
+                        if not text:
+                            continue
+                        if not spoken:
+                            self.timing["model_first_output"].append(
+                                round(time.monotonic() - call_started, 2)
+                            )
+                            # The reaction before a tool call and the reply
+                            # after it are one utterance; keep a space between.
+                            if said_before and not text[:1].isspace():
+                                yield " "
+                        spoken += text
+                        yield text
+                    final = await stream.get_final_message()
+                content: list[dict[str, Any]] = []
+                for block in final.content:
+                    if block.type == "text" and block.text.strip():
+                        content.append({"type": "text", "text": block.text})
+                    elif block.type == "tool_use":
+                        calls.append(block)
+                        content.append(
+                            {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
+                        )
+                if content:
+                    self._history.append({"role": "assistant", "content": content})
+                    committed = True
+            finally:
+                # Cancelled mid-stream (the caller interrupted) or empty reply:
+                # keep the history well-formed with whatever was said.
+                if not committed:
+                    self._history.append({"role": "assistant", "content": spoken.strip() or "..."})
+            said_before = said_before or bool(spoken.strip())
+            self.timing["total"] = round(time.monotonic() - started, 2)
+            if not calls:
+                return
+            self.timing["tool_calls"] += len(calls)
+            # No awaits between the model's calls and our answers, so an
+            # interruption can never leave a call without its result.
+            results = []
+            for call in calls:
+                args = dict(call.input or {})
+                result = self._dispatch(call.name, args)
+                log.info("tool %s(%s) -> %s", call.name, args, result.get("decision"))
+                results.append(
+                    {"type": "tool_result", "tool_use_id": call.id, "content": json.dumps(result)}
+                )
+            self._history.append({"role": "user", "content": results})
+
+    def note_interruption(self, heard: str) -> None:
+        """Replace our last line with the part the caller actually heard."""
+        if not self._history or self._history[-1]["role"] != "assistant":
+            return
+        content = self._history[-1]["content"]
+        if isinstance(content, list) and any(b["type"] == "tool_use" for b in content):
+            return
+        self._history[-1] = {
+            "role": "assistant",
+            "content": f"{heard.strip()} (the caller cut in here)",
+        }
 
 
 # --------------------------------------------------------------------- Gemini
@@ -245,6 +349,10 @@ class MockLLM:
 def make_llm(system: str, tools: list[dict], dispatch: Dispatch, state_line: StateLine):
     if config.LLM_PROVIDER == "mock":
         return MockLLM(system, tools, dispatch, state_line)
+    if config.LLM_PROVIDER == "anthropic":
+        return AnthropicLLM(system, tools, dispatch, state_line)
     if config.LLM_PROVIDER == "gemini":
         return GeminiLLM(system, tools, dispatch, state_line)
-    raise RuntimeError(f"Unknown LLM_PROVIDER: {config.LLM_PROVIDER!r}. Use 'gemini' or 'mock'.")
+    raise RuntimeError(
+        f"Unknown LLM_PROVIDER: {config.LLM_PROVIDER!r}. Use 'anthropic', 'gemini' or 'mock'."
+    )
