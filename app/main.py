@@ -72,6 +72,7 @@ async def twiml(request: Request) -> Response:
         "ttsProvider": config.TTS_PROVIDER,
         "hints": opponent.hints,
     }
+    attrs.update({name: value for name, value in config.RELAY_TUNING.items() if value})
     voice = opponent.voice or VOICES.get(opponent.id, "")
     if voice:
         attrs["voice"] = voice

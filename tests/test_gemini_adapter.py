@@ -61,6 +61,29 @@ def test_tool_call_runs_the_engine_then_speaks(monkeypatch):
     assert [c.role for c in model._history] == ["user", "model", "user", "model"]
 
 
+def test_reaction_before_the_tool_is_spoken_first_and_spaced(monkeypatch):
+    model, _, _ = make(monkeypatch, [
+        [types.Part(text="Forty dollars, you say."), call("caller_offer", amount=40)],
+        [types.Part(text="99 dollars, and that is a gift.")],
+    ])
+
+    async def run():
+        chunks = [chunk async for chunk in model.respond("forty")]
+        return chunks
+
+    chunks = asyncio.run(run())
+    assert chunks[0] == "Forty dollars, you say."  # heard after one model call
+    assert "".join(chunks) == "Forty dollars, you say. 99 dollars, and that is a gift."
+    assert model.timing["model_calls"] == 2 and model.timing["tool_calls"] == 1
+    assert len(model.timing["model_first_output"]) == 2
+
+
+def test_thinking_level_is_passed_through(monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_THINKING_LEVEL", "low")
+    model, _, _ = make(monkeypatch, [])
+    assert model._config.thinking_config.thinking_level == types.ThinkingLevel.LOW
+
+
 def test_state_line_is_sent_with_the_caller_words(monkeypatch):
     model, _, fake = make(monkeypatch, [[types.Part(text="Hello.")]])
     asyncio.run(collect(model, "hi"))

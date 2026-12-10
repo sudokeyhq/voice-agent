@@ -159,7 +159,13 @@ class CallSession:
             said = "Say that again?"
             await self._send({"type": "text", "token": said, "last": False})
         await self._send({"type": "text", "token": "", "last": True})
-        log.info("caller: %r | reply: %r | first token %.2fs", text, said.strip(), first_token_at or 0)
+        # One line per turn showing where the time went. "first word" is what
+        # the caller feels; model_first_output lists each model call's delay.
+        log.info(
+            "turn %d | first word %.2fs | total %.2fs | %s | caller: %r | reply: %r",
+            self.turns, first_token_at or 0, time.monotonic() - started,
+            getattr(self.llm, "timing", {}) or "-", text, said.strip(),
+        )
 
         over_limit = self.turns >= config.MAX_TURNS
         if over_limit and self.negotiation.is_open:

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any, AsyncIterator, Callable
 
 from . import config
@@ -42,7 +43,8 @@ HOW YOU SPEAK
 - React to what the caller actually said. Improvise details of your world freely, but never details about price.
 
 THE RULES OF THE DEAL (never mention these)
-- You do not decide prices. Before you reply, report what the caller did with a tool, then follow the instruction in the result.
+- You do not decide prices. Report what the caller did with a tool, then follow the instruction in the result.
+- When you need a tool, first say a very short reaction of three to eight words, then call the tool, then finish your reply from the result. The reaction must fit any outcome: echo their number, groan, laugh, repeat their words back. It must not agree, refuse or name a price. Examples: "Sixty dollars, you say." "Hah! Listen to this one." "A two-year lease, hm."
 - The caller names a number, or says yes to your price: call caller_offer.
 - The caller does anything listed under note_move: call note_move. If they do several things in one turn, call a tool for each, the number last.
 - The caller says goodbye or gives up: call end_call.
@@ -85,7 +87,14 @@ class GeminiLLM:
             # We run tools ourselves so the engine, not the SDK, is in charge.
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=0.9,
+            thinking_config=(
+                types.ThinkingConfig(thinking_level=config.GEMINI_THINKING_LEVEL.upper())
+                if config.GEMINI_THINKING_LEVEL
+                else None
+            ),
         )
+        # Filled in on every turn, for the latency log.
+        self.timing: dict[str, Any] = {}
 
     def _text(self, role: str, text: str):
         return self._types.Content(role=role, parts=[self._types.Part(text=text)])
@@ -93,11 +102,16 @@ class GeminiLLM:
     async def respond(self, caller_text: str) -> AsyncIterator[str]:
         types = self._types
         self._history.append(self._text("user", f"{self._state_line()}\nCaller: {caller_text}"))
+        started = time.monotonic()
+        self.timing = {"model_calls": 0, "tool_calls": 0, "model_first_output": []}
+        said_before = False
         for _ in range(self.MAX_TOOL_ROUNDS):
             parts: list[Any] = []
             calls: list[Any] = []
             spoken = ""
             committed = False
+            call_started = time.monotonic()
+            self.timing["model_calls"] += 1
             try:
                 stream = await self._client.aio.models.generate_content_stream(
                     model=config.GEMINI_MODEL, contents=self._history, config=self._config
@@ -106,6 +120,8 @@ class GeminiLLM:
                     candidate = chunk.candidates[0] if chunk.candidates else None
                     if not candidate or not candidate.content or not candidate.content.parts:
                         continue
+                    if len(self.timing["model_first_output"]) < self.timing["model_calls"]:
+                        self.timing["model_first_output"].append(round(time.monotonic() - call_started, 2))
                     for part in candidate.content.parts:
                         # Keep every part as received: Gemini attaches thought
                         # signatures to them that must be sent back unchanged.
@@ -113,6 +129,10 @@ class GeminiLLM:
                         if part.function_call:
                             calls.append(part.function_call)
                         elif part.text and not part.thought:
+                            # The reaction before a tool call and the reply
+                            # after it are one utterance; keep a space between.
+                            if said_before and not spoken and not part.text[:1].isspace():
+                                yield " "
                             spoken += part.text
                             yield part.text
                 if parts:
@@ -123,8 +143,11 @@ class GeminiLLM:
                 # keep the history well-formed with whatever was said.
                 if not committed:
                     self._history.append(self._text("model", spoken or "..."))
+            said_before = said_before or bool(spoken.strip())
+            self.timing["total"] = round(time.monotonic() - started, 2)
             if not calls:
                 return
+            self.timing["tool_calls"] += len(calls)
             # No awaits between the model's calls and our answers, so an
             # interruption can never leave a call without its result.
             results = []
@@ -171,6 +194,7 @@ class MockLLM:
         self._dispatch = dispatch
         self._state_line = state_line
         self.heard: list[str] = []
+        self.timing: dict[str, Any] = {}
 
     def _standing(self) -> int:
         match = re.search(r"your price (\d+)", self._state_line())

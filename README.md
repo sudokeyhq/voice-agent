@@ -95,13 +95,30 @@ is sent from the number that was called. Until then the scorecard is printed
 in the server log. Check Twilio's messaging registration rules for the
 country you are texting before relying on this.
 
+## Latency
+
+Every turn logs where its time went:
+
+```
+turn 3 | first word 0.41s | total 1.30s | {'model_calls': 2, 'tool_calls': 1, 'model_first_output': [0.41, 0.38], ...}
+```
+
+- **React, then decide.** The character says a short reaction before calling
+  a tool, so the caller hears a voice after one model call while the engine
+  works out the price.
+- **`GEMINI_THINKING_LEVEL`** trades reasoning time for a faster first word.
+- **Turn-taking settings** (`EOT_THRESHOLD`, `TURN_MIN_SILENCE` and others in
+  `.env.example`) control how quickly Twilio decides the caller has finished.
+- **Host near Twilio.** Run the server in a US region for real calls; a
+  laptop behind a tunnel adds a round trip across the world to every turn.
+
 ## Tests
 
 ```bash
 pytest
 ```
 
-25 tests: the engine's guarantees, a full call over a real WebSocket using the
+28 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Gemini adapter's tool loop against a fake
 client.
 

@@ -128,5 +128,13 @@ def test_phone_numbers_are_not_stored(client):
     assert CALLER not in dump and CALLER[1:] not in dump
 
 
+def test_turn_taking_settings_reach_the_twiml_only_when_set(client, monkeypatch):
+    assert "eotThreshold" not in twiml(client)
+    monkeypatch.setitem(config.RELAY_TUNING, "eotThreshold", "0.6")
+    monkeypatch.setitem(config.RELAY_TUNING, "turnDetection", "true")
+    xml = twiml(client)
+    assert 'eotThreshold="0.6"' in xml and 'turnDetection="true"' in xml
+
+
 def test_opponent_can_be_forced_for_testing(client):
     assert params_from(twiml(client, query="?opponent=landlord"))["opponent"] == "landlord"

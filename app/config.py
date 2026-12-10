@@ -18,6 +18,9 @@ def _flag(name: str, default: bool = False) -> bool:
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+# How long the model may reason before speaking: minimal, low, medium, high.
+# Empty leaves the model's default. Lower means a faster first word.
+GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "").strip().lower()
 
 # Public hostname Twilio reaches you on, without https://. If empty, the Host
 # header of the incoming request is used, which is right behind ngrok.
@@ -42,6 +45,21 @@ MAX_TURNS = int(os.getenv("MAX_TURNS", "40"))
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "ElevenLabs")
 VOICE_MERCHANT = os.getenv("VOICE_MERCHANT", "")
 VOICE_LANDLORD = os.getenv("VOICE_LANDLORD", "")
+
+# Turn-taking. Each is passed to <ConversationRelay> only when set, so the
+# Twilio defaults apply otherwise. Tune these on real calls.
+RELAY_TUNING = {
+    attr: os.getenv(env, "").strip()
+    for attr, env in {
+        "transcriptionProvider": "TRANSCRIPTION_PROVIDER",  # Deepgram | Google
+        "speechModel": "SPEECH_MODEL",
+        "turnDetection": "TURN_DETECTION",  # true | false
+        "eotThreshold": "EOT_THRESHOLD",  # 0.5 to 0.9; lower replies sooner
+        "turnMinSilence": "TURN_MIN_SILENCE",  # 100 to 2000 ms
+        "speechTimeout": "SPEECH_TIMEOUT",  # auto, or 600 to 5000 ms
+        "interruptSensitivity": "INTERRUPT_SENSITIVITY",  # high | medium | low
+    }.items()
+}
 
 # Force one opponent for every call while developing: "merchant" or "landlord".
 FORCE_OPPONENT = os.getenv("FORCE_OPPONENT", "").strip().lower()
