@@ -1,0 +1,136 @@
+# The Haggle Line
+
+Call a number and haggle with a sly AI merchant. Call back to face tougher
+opponents, like your landlord. Every call ends with a scorecard by text.
+
+Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
+**Twilio Conversation Relay**, Python and Google Gemini.
+
+## How a call goes
+
+1. You dial. **Silas the merchant** answers, already selling a brass compass
+   for 120 dollars. There is no menu.
+2. You bargain. He bluffs, sulks and counters. Ask him the right question and
+   he lets slip what he needs besides money.
+3. You agree a price or walk away. He tells you, in character, how low he
+   would really have gone.
+4. A text arrives with your scorecard.
+5. You call back. The line remembers you. Beat Silas and **Mr. Hargrove the
+   landlord** picks up instead, raising your rent.
+
+## The idea: the model plays the character, the server owns the truth
+
+The language model never decides a price. It reports what the caller did
+through three tools, and a deterministic engine decides what the opponent may
+do next.
+
+```mermaid
+flowchart LR
+    Caller((Caller)) -- phone call --> Twilio[Twilio Voice]
+    Twilio -- "POST /twiml" --> Server
+    Twilio <-- "Conversation Relay WebSocket: text in, text out" --> Server[FastAPI server]
+    Server <-- "streamed tokens + tool calls" --> LLM[Gemini]
+    Server --> Engine[Negotiation engine: prices, limits, hidden interests, event log]
+    Server --> DB[(SQLite: caller memory, numbers stored as hashes)]
+    Server -- scorecard --> SMS[Twilio Messaging] --> Caller
+```
+
+| Tool the model calls | When | What the engine does |
+|---|---|---|
+| `caller_offer(amount)` | The caller names a number or says yes | Accepts, counters with a smaller concession each time, or refuses |
+| `note_move(move, trade_id)` | The caller asks a question, gives a reason, offers a trade, threatens to leave, apologises, is rude | Reveals a hidden interest, lowers the limit for a real trade, adjusts mood |
+| `end_call(reason)` | The caller gives up | Closes the round |
+
+What the engine guarantees, whatever the model says:
+
+- The recorded deal price is never below the opponent's limit.
+- Concessions shrink, and repeating a number earns half of what a new argument earns.
+- Apologising for your offer makes the opponent concede less.
+- A timid offer is accepted at once, and the parting line shows what it cost.
+- The scorecard is computed from logged events, not from the model's opinion.
+
+Deal score = (opening price − final price) ÷ (opening price − best possible price).
+
+## Run it
+
+Requires Python 3.10 or newer.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+```
+
+### 1. In the terminal, free (start here)
+
+```bash
+LLM_PROVIDER=mock python -m scripts.text_chat --fresh     # no API key at all
+python -m scripts.text_chat --fresh                       # Gemini; needs GOOGLE_API_KEY in .env
+python -m scripts.text_chat landlord --fresh              # pick the opponent
+```
+
+This drives the same code as the phone line. Tune the characters here before
+spending call minutes.
+
+### 2. On the phone
+
+You need an upgraded Twilio account (Conversation Relay is not on free
+trials), a Twilio number with Voice, and [ngrok](https://ngrok.com/).
+
+```bash
+ngrok http 8080            # terminal 1: note the https forwarding address
+python -m app.main         # terminal 2
+```
+
+In the Twilio Console, open your number and set **A call comes in** to
+`https://YOUR-NGROK-HOST/twiml` (HTTP POST). Then call the number.
+
+To hear one character every time while testing, use
+`https://YOUR-NGROK-HOST/twiml?opponent=landlord`.
+
+### 3. Scorecard texts
+
+Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `SMS_ENABLED=true`. The text
+is sent from the number that was called. Until then the scorecard is printed
+in the server log. Check Twilio's messaging registration rules for the
+country you are texting before relying on this.
+
+## Tests
+
+```bash
+pytest
+```
+
+25 tests: the engine's guarantees, a full call over a real WebSocket using the
+mock model, caller memory, and the Gemini adapter's tool loop against a fake
+client.
+
+## Layout
+
+| File | Role |
+|---|---|
+| `app/opponents.py` | The cast: prices, limits, hidden interests, lines |
+| `app/engine.py` | Negotiation rules, tools, scorecard |
+| `app/llm.py` | System prompt, Gemini adapter, mock model |
+| `app/session.py` | One phone call: turns, interruptions, wrap-up |
+| `app/memory.py` | Who has called before and who they face next |
+| `app/sms.py` | Scorecard text |
+| `app/main.py` | FastAPI: `/twiml`, `/ws`, `/call-ended` |
+| `scripts/text_chat.py` | Negotiate in the terminal |
+
+## Safeguards
+
+- Caller numbers are stored only as keyed hashes.
+- The WebSocket accepts a call only with a token issued by `/twiml`.
+- Optional Twilio signature validation (`VALIDATE_TWILIO_SIGNATURE=true`).
+- Calls end after `MAX_CALL_SECONDS` or `MAX_TURNS`, to protect credits.
+- Secrets live in `.env`, which is git-ignored.
+
+## Adding an opponent
+
+Add an `Opponent` to `app/opponents.py` with a level, prices, interests and
+lines. The engine, memory and scorecard pick it up without other changes.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

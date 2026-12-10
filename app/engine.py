@@ -1,0 +1,525 @@
+"""The negotiation engine: the server owns the truth.
+
+The language model plays the character but cannot move the price. It reports
+what the caller did through three tools, and this engine decides what the
+opponent is allowed to do next. Every decision is deterministic and logged,
+which is what makes the scorecard trustworthy.
+
+Prices are written from the opponent's side: the opponent wants a HIGH
+number, the caller wants a LOW one.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from .opponents import Opponent
+
+MAX_CONCESSIONS = 6
+MOVES = (
+    "asked_open_question",
+    "offered_trade",
+    "gave_reason",
+    "threatened_walk_away",
+    "hedged_or_apologised",
+    "showed_empathy",
+    "was_rude",
+)
+
+
+class Negotiation:
+    def __init__(self, opponent: Opponent):
+        self.opp = opponent
+        self.standing = opponent.open_price  # opponent's current price
+        self.caller_last: int | None = None
+        self.first_offer: int | None = None
+        self.mood = opponent.start_mood
+        self.status = "open"  # open | deal | no_deal
+        self.end_reason = ""
+        self.final: int | None = None
+        self.discovered: list[str] = []
+        self.traded: list[str] = []
+        self.events: list[dict[str, Any]] = []
+        self.concessions = 0
+        self.walk_threats = 0
+        self.hedges = 0
+        self.reasons = 0
+        self.open_questions = 0
+        self.bid_against_self = 0
+        self.absurd_offers = 0
+        # A concession is full-size only if the caller did something new
+        # since the last one. Repeating a number earns half.
+        self._fresh_move = True
+        self._hedge_penalty = False
+        self._reason_bonus = False
+        self._moved_since_caller_offer = True
+
+    # ------------------------------------------------------------------ helpers
+    @property
+    def limit(self) -> int:
+        """The lowest price the opponent will accept right now."""
+        return self.opp.reserve_price - sum(
+            self.opp.interest(t).value for t in self.traded
+        )
+
+    @property
+    def is_open(self) -> bool:
+        return self.status == "open"
+
+    def _log(self, kind: str, **data: Any) -> None:
+        self.events.append({"t": round(time.time(), 2), "kind": kind, **data})
+
+    def _round_up(self, price: float) -> int:
+        unit = self.opp.round_to
+        return int(math.ceil(price / unit) * unit)
+
+    def _next_standing(self) -> int:
+        """Where the opponent's price goes if they concede once more."""
+        span = self.opp.open_price - self.limit
+        step = 0.35 * span * (0.6**self.concessions)
+        if not self._fresh_move:
+            step *= 0.5
+        if self._hedge_penalty:
+            step *= 0.5
+        if self._reason_bonus:
+            step *= 1.25
+        step = max(step, self.opp.round_to)
+        if self.concessions >= MAX_CONCESSIONS:
+            return self.standing
+        return max(self._round_up(self.standing - step), self.limit)
+
+    def _concede_to(self, price: int) -> None:
+        if price < self.standing:
+            self.standing = price
+            self.concessions += 1
+            self._moved_since_caller_offer = True
+        self._fresh_move = False
+        self._hedge_penalty = False
+        self._reason_bonus = False
+
+    def _mood_word(self) -> str:
+        if self.mood >= 70:
+            return "warm, enjoying this"
+        if self.mood >= 40:
+            return "businesslike"
+        if self.mood >= 15:
+            return "irritated"
+        return "one remark away from ending the conversation"
+
+    def _deal(self, price: int) -> dict[str, Any]:
+        self.status = "deal"
+        self.final = price
+        self._log("deal", price=price)
+        return {
+            "decision": "deal",
+            "price": price,
+            "instruction": (
+                f"The deal is done at {price} {self.opp.unit}. Agree out loud "
+                "in one short sentence, in character. Do not negotiate further."
+            ),
+        }
+
+    def _counter(self, note: str = "") -> dict[str, Any]:
+        at_limit = self.standing <= self.limit or self.concessions >= MAX_CONCESSIONS
+        return {
+            "decision": "counter",
+            "your_price": self.standing,
+            "is_final_price": at_limit,
+            "mood": self._mood_word(),
+            "instruction": (
+                f"Your price is now {self.standing} {self.opp.unit}. Say that "
+                "number and nothing lower."
+                + (" This is your last price; say so." if at_limit else "")
+                + (f" {note}" if note else "")
+            ),
+        }
+
+    def _hold(self, note: str) -> dict[str, Any]:
+        return {
+            "decision": "hold",
+            "your_price": self.standing,
+            "mood": self._mood_word(),
+            "instruction": (
+                f"Do not move. Your price stays {self.standing} {self.opp.unit}. {note}"
+            ),
+        }
+
+    def _closed(self) -> dict[str, Any]:
+        return {
+            "decision": "closed",
+            "instruction": "The negotiation is over. Say goodbye in character.",
+        }
+
+    # -------------------------------------------------------------------- tools
+    def caller_offer(self, amount: float) -> dict[str, Any]:
+        """The caller named a price, or agreed to the opponent's price."""
+        if not self.is_open:
+            return self._closed()
+        try:
+            amount = int(round(float(amount)))
+        except (TypeError, ValueError):
+            return self._hold("You did not catch the number. Ask them to repeat it.")
+        if amount <= 0:
+            return self._hold("That was not a serious number. Ask for a real offer.")
+
+        raised = self.caller_last is not None and amount > self.caller_last
+        if raised and not self._moved_since_caller_offer:
+            self.bid_against_self += 1
+            self._log("bid_against_self", amount=amount, previous=self.caller_last)
+        if raised:
+            self._fresh_move = True  # the caller gave ground; reciprocity applies
+        if self.first_offer is None:
+            self.first_offer = amount
+        self._log("caller_offer", amount=amount, standing=self.standing)
+        self.caller_last = amount
+        self._moved_since_caller_offer = False
+
+        span = max(self.opp.open_price - self.limit, 1)
+        if amount >= self.standing:
+            return self._deal(self.standing)
+
+        if amount >= self.limit:
+            # A timid offer, nearer the opponent's price than their limit, is
+            # snapped up at once. The parting line then shows what it cost.
+            timid = amount >= self.limit + 0.5 * (self.standing - self.limit)
+            close_enough = self.standing - amount <= 0.10 * span
+            # Persistence alone is not enough: late in the haggle an in-range
+            # offer is accepted only if the caller has done something new.
+            earned = self.concessions >= 3 and self._fresh_move
+            if timid or close_enough or earned:
+                return self._deal(amount)
+            nxt = max(self._next_standing(), amount)
+            if nxt >= self.standing:
+                return self._hold(
+                    "You will not drop further for nothing. Say this is your last "
+                    "price, and hint that price is not the only thing you care about."
+                )
+            if nxt - amount <= 0.05 * span:
+                return self._deal(amount)
+            self._concede_to(nxt)
+            return self._counter("Their offer is in range. Make them work for the rest.")
+
+        # Below the limit.
+        if amount < self.limit - 0.75 * span:
+            self.absurd_offers += 1
+            self.mood -= 15
+            self._log("absurd_offer", amount=amount)
+            if self.mood <= 0:
+                return self._walk_out()
+            return self._hold("That offer is an insult. Be offended, briefly.")
+        nxt = self._next_standing()
+        if nxt >= self.standing:
+            return self._hold(
+                "You have nothing more to give on price alone. Say this is your "
+                "last price. You may hint that price is not the only thing you care about."
+            )
+        self._concede_to(nxt)
+        return self._counter("Their offer is too low to accept.")
+
+    def note_move(self, move: str, trade_id: str | None = None) -> dict[str, Any]:
+        """The caller did something other than name a price."""
+        if not self.is_open:
+            return self._closed()
+        if move not in MOVES:
+            return {"decision": "noted", "instruction": "Carry on in character."}
+        self._log("move", move=move, trade_id=trade_id)
+
+        if move == "asked_open_question":
+            self.open_questions += 1
+            self._fresh_move = True
+            self.mood = min(100, self.mood + 5)
+            for interest in self.opp.interests:
+                if interest.id not in self.discovered:
+                    self.discovered.append(interest.id)
+                    self._log("discovered", interest=interest.id)
+                    return {
+                        "decision": "reveal",
+                        "instruction": (
+                            "They asked a good question. Let this slip, in your "
+                            f"own words, as a complaint: \"{interest.slip}\" "
+                            "Do not change your price."
+                        ),
+                    }
+            return self._hold("You have nothing more to reveal. Answer in character.")
+
+        if move == "offered_trade":
+            interest = self.opp.interest(trade_id or "")
+            if interest is None or interest.id in self.traded:
+                return self._hold(
+                    "That offer does nothing for you. Say so, in character."
+                )
+            self.traded.append(interest.id)
+            if interest.id not in self.discovered:
+                self.discovered.append(interest.id)
+            self._log("trade", interest=interest.id, value=interest.value)
+            target = max(self._round_up(self.standing - interest.value), self.limit)
+            self._fresh_move = True
+            self._concede_to(target)
+            self.mood = min(100, self.mood + 10)
+            return self._counter(
+                f"They offered {interest.trade}, which you value. Accept that "
+                "condition gladly and give this better price in exchange."
+            )
+
+        if move == "gave_reason":
+            self.reasons += 1
+            self._fresh_move = True
+            self._reason_bonus = True
+            return self._hold(
+                "Their argument has some weight; admit it grudgingly. Ask what "
+                "figure they are proposing."
+            )
+
+        if move == "threatened_walk_away":
+            self.walk_threats += 1
+            if self.walk_threats == 1 and self.standing > self.limit:
+                self._fresh_move = True
+                self._concede_to(self._next_standing())
+                return self._counter("Call them back before they leave.")
+            return self._hold(
+                "You have heard this threat already. Let them go if they wish."
+            )
+
+        if move == "hedged_or_apologised":
+            self.hedges += 1
+            self._hedge_penalty = True
+            return self._hold("You sense they are unsure of themselves. Press your advantage.")
+
+        if move == "showed_empathy":
+            self.mood = min(100, self.mood + 10)
+            self._fresh_move = True
+            return self._hold("They understand you. Warm to them slightly.")
+
+        # was_rude
+        self.mood -= 25
+        if self.mood <= 0:
+            return self._walk_out()
+        return self._hold("They were rude. Turn colder.")
+
+    def end_call(self, reason: str = "caller_left") -> dict[str, Any]:
+        """The caller is leaving without a deal, or said goodbye."""
+        if self.is_open:
+            self.status = "no_deal"
+            self.end_reason = reason
+            self._log("ended", reason=reason)
+        return self._closed()
+
+    def _walk_out(self) -> dict[str, Any]:
+        self.status = "no_deal"
+        self.end_reason = "opponent_walked_out"
+        self._log("ended", reason=self.end_reason)
+        return {
+            "decision": "walk_out",
+            "instruction": "You have had enough. End the conversation in one curt sentence.",
+        }
+
+    # ------------------------------------------------------------- model-facing
+    def dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Run a tool call from the model. Unknown tools are refused, not guessed."""
+        if name == "caller_offer":
+            return self.caller_offer(args.get("amount"))
+        if name == "note_move":
+            return self.note_move(str(args.get("move", "")), args.get("trade_id"))
+        if name == "end_call":
+            return self.end_call(str(args.get("reason", "caller_left")))
+        return {"decision": "error", "instruction": f"No such tool: {name}."}
+
+    def state_line(self) -> str:
+        """A one-line reminder sent with every caller turn."""
+        last = "none yet" if self.caller_last is None else str(self.caller_last)
+        return (
+            f"[state: your price {self.standing} {self.opp.unit}; caller's last "
+            f"offer {last}; your mood: {self._mood_word()}]"
+        )
+
+    def tool_specs(self) -> list[dict[str, Any]]:
+        trades = [i.id for i in self.opp.interests]
+        trade_help = "; ".join(f"{i.id} = {i.trade}" for i in self.opp.interests)
+        return [
+            {
+                "name": "caller_offer",
+                "description": (
+                    "Call whenever the caller names a price or agrees to your "
+                    "price. The result tells you whether there is a deal or "
+                    "what your price is now. You may never state a price that "
+                    "did not come from a tool result."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "amount": {
+                            "type": "number",
+                            "description": f"The caller's number in {self.opp.unit}. If they accept your price, pass your price.",
+                        }
+                    },
+                    "required": ["amount"],
+                },
+            },
+            {
+                "name": "note_move",
+                "description": (
+                    "Call when the caller does something other than name a "
+                    "price. asked_open_question: asks about you, your "
+                    "situation or why the price is what it is. offered_trade: "
+                    "offers a condition instead of money (set trade_id). "
+                    "gave_reason: gives evidence or a comparison for a lower "
+                    "price. threatened_walk_away: says they will leave or go "
+                    "elsewhere. hedged_or_apologised: apologises for asking, "
+                    "or wraps a request in 'sorry', 'if it's okay', 'maybe'. "
+                    "showed_empathy: acknowledges your position or feelings. "
+                    "was_rude: insults you."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "move": {"type": "string", "enum": list(MOVES)},
+                        "trade_id": {
+                            "type": "string",
+                            "enum": trades,
+                            "description": f"Only with offered_trade. {trade_help}.",
+                        },
+                    },
+                    "required": ["move"],
+                },
+            },
+            {
+                "name": "end_call",
+                "description": "Call when the caller says goodbye or leaves without a deal.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "reason": {
+                            "type": "string",
+                            "enum": ["caller_left", "caller_said_goodbye"],
+                        }
+                    },
+                    "required": ["reason"],
+                },
+            },
+        ]
+
+    # ---------------------------------------------------------------- scorecard
+    def scorecard(self) -> "Scorecard":
+        opp = self.opp
+        span = max(opp.open_price - opp.best_floor, 1)
+        deal_pct = 0
+        if self.status == "deal" and self.final is not None:
+            deal_pct = round(100 * min(max((opp.open_price - self.final) / span, 0), 1))
+
+        opening_pts = 0
+        if self.first_offer is not None:
+            ambition = (opp.open_price - self.first_offer) / span
+            opening_pts = 15 if ambition >= 1.0 else 10 if ambition >= 0.7 else 5 if ambition >= 0.4 else 0
+        found = len(set(self.discovered) | set(self.traded))
+        discovery_pts = round(15 * found / max(len(opp.interests), 1))
+        discipline_pts = max(10 - 5 * self.bid_against_self, 0)
+        clarity_pts = max(10 - 4 * self.hedges, 0)
+        total = round(0.5 * deal_pct + opening_pts + discovery_pts + discipline_pts + clarity_pts)
+
+        notes: list[str] = []
+        if self.first_offer is None:
+            notes.append("- You never named a number of your own")
+        elif opening_pts >= 10:
+            notes.append(f"+ Strong first offer ({self.first_offer})")
+        else:
+            notes.append(f"- Timid first offer ({self.first_offer})")
+        notes.append(
+            f"{'+' if found else '-'} Found {found} of {len(opp.interests)} hidden interests"
+        )
+        if self.hedges:
+            notes.append(f"- Apologised or hedged {self.hedges} time{'s' if self.hedges > 1 else ''}")
+        if self.bid_against_self:
+            notes.append("- Raised your own offer while they stood still")
+        if not self.hedges and not self.bid_against_self:
+            notes.append("+ Asked plainly and held your ground")
+
+        if self.first_offer is None:
+            tip = "Name a number. Silence on price means accepting theirs."
+        elif self.hedges >= 2:
+            tip = "Say your number, then stop talking. No 'sorry'."
+        elif found == 0:
+            tip = "Ask 'what makes it worth that?' to learn what they want besides money."
+        elif opening_pts < 10:
+            tip = "Open lower. Your first number sets the range."
+        elif self.bid_against_self:
+            tip = "After an offer, wait. Don't improve it until they move."
+        elif len(self.traded) < len(opp.interests):
+            tip = "You heard what they wanted. Trade it for a better price."
+        else:
+            tip = "Nothing to fix. Try the next opponent."
+
+        label = "Shark" if total >= 85 else "Sharp" if total >= 65 else "Getting there" if total >= 40 else "Soft touch"
+        return Scorecard(
+            opponent_id=opp.id,
+            opponent_name=opp.name,
+            opponent_title=opp.title,
+            unit=opp.unit,
+            deal=self.status == "deal",
+            final=self.final,
+            open_price=opp.open_price,
+            best_floor=opp.best_floor,
+            deal_pct=deal_pct,
+            total=total,
+            label=label,
+            notes=notes[:3],
+            tip=tip,
+        )
+
+    def epilogue(self) -> str:
+        """The opponent's parting line, in character, revealing what was possible."""
+        opp = self.opp
+        if self.status == "deal" and self.final is not None:
+            if self.final <= opp.best_floor:
+                missed = "You got everything I had to give."
+            elif any(i.id not in self.traded for i in opp.interests):
+                missed = (
+                    f"I had {opp.best_floor} in me, if you had worked out what "
+                    "else I wanted."
+                )
+            else:
+                missed = f"I would have gone to {opp.best_floor} if you had pushed once more."
+            return opp.epilogue_deal.format(final=self.final, floor=opp.best_floor, missed_line=missed)
+        return opp.epilogue_no_deal.format(floor=opp.best_floor)
+
+
+@dataclass
+class Scorecard:
+    opponent_id: str
+    opponent_name: str
+    opponent_title: str
+    unit: str
+    deal: bool
+    final: int | None
+    open_price: int
+    best_floor: int
+    deal_pct: int
+    total: int
+    label: str
+    notes: list[str] = field(default_factory=list)
+    tip: str = ""
+
+    def to_sms(self, next_line: str = "") -> str:
+        """Plain ASCII so the text stays in cheap GSM-7 segments."""
+        head = f"Haggle Line: {self.opponent_name} {self.opponent_title}"
+        if self.deal:
+            result = (
+                f"Deal at {self.final}. Opened at {self.open_price}, true floor {self.best_floor}."
+            )
+        else:
+            result = f"No deal. Opened at {self.open_price}, true floor {self.best_floor}."
+        notes = list(self.notes)
+        while True:
+            lines = [head, result, f"Score: {self.total}/100 ({self.label})", *notes, f"Tip: {self.tip}"]
+            if next_line:
+                lines.append(next_line)
+            text = "\n".join(lines)
+            # Stay within two SMS segments (306 characters) by dropping a note.
+            if len(text) <= 306 or not notes:
+                return text
+            notes.pop()
+
+    def to_dict(self) -> dict[str, Any]:
+        return self.__dict__.copy()
