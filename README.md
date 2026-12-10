@@ -103,6 +103,10 @@ and API key that browser calls need, and prints the lines to add to `.env`.
 Restart the server and open `https://YOUR-NGROK-HOST/`. Run the script again
 whenever the hostname changes.
 
+If the page says browser calling is not set up, it lists the settings that
+are missing. `python -m scripts.doctor` checks everything and says what to
+do next; add `--online` to have it ask Twilio about your account as well.
+
 The page is public, so it is guarded: tokens last ten minutes, each visitor
 address is limited to `WEB_CALLS_PER_HOUR`, and setting `WEB_ACCESS_CODE`
 makes the page ask for a code first.

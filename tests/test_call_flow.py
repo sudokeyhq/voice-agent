@@ -145,7 +145,8 @@ def test_page_and_sdk_are_served(client):
 
 
 def test_token_is_refused_until_browser_calling_is_configured(client):
-    assert client.get("/web-config").json()["ready"] is False
+    state = client.get("/web-config").json()
+    assert state["ready"] is False and "TWILIO_API_KEY" in state["missing"]
     assert client.post("/token", json={"visitor": "a" * 16}).status_code == 503
 
 

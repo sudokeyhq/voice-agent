@@ -185,7 +185,9 @@
         document.getElementById('phone').hidden = false;
       }
       if (!config.ready) {
-        say(config.phone ? 'Browser calling is off. Dial the number below.' : 'Browser calling is not set up on this server yet.', 'bad');
+        var missing = (config.missing || []).join(', ');
+        say('Browser calling is not set up yet. Missing from .env: ' + missing +
+            '. Add them, restart the server, then reload. Run "python -m scripts.doctor" for a full check.', 'bad');
         return;
       }
       codeInput.hidden = !config.needsCode;

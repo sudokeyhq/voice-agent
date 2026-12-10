@@ -66,13 +66,16 @@ _VISITOR_ID = re.compile(r"^[a-z0-9]{12,40}$")
 _token_log: dict[str, deque] = defaultdict(deque)
 
 
+WEB_SETTINGS = ("TWILIO_ACCOUNT_SID", "TWILIO_API_KEY", "TWILIO_API_SECRET", "TWILIO_TWIML_APP_SID")
+
+
+def _missing_web_settings() -> list[str]:
+    """Names (never values) of the settings browser calling still needs."""
+    return [name for name in WEB_SETTINGS if not getattr(config, name)]
+
+
 def _web_calling_ready() -> bool:
-    return bool(
-        config.TWILIO_ACCOUNT_SID
-        and config.TWILIO_API_KEY
-        and config.TWILIO_API_SECRET
-        and config.TWILIO_TWIML_APP_SID
-    )
+    return not _missing_web_settings()
 
 
 def _allow_another_call(address: str) -> bool:
@@ -96,6 +99,7 @@ async def page() -> FileResponse:
 async def web_config() -> JSONResponse:
     return JSONResponse({
         "ready": _web_calling_ready(),
+        "missing": _missing_web_settings(),
         "needsCode": bool(config.WEB_ACCESS_CODE),
         "phone": config.PUBLIC_PHONE_NUMBER,
     })
