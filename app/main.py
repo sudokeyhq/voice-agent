@@ -16,15 +16,16 @@ import logging
 import re
 import time
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config
+from . import config, live
 from .memory import Memory, choose_opponent, greeting_for
 from .opponents import OPPONENTS
 from .session import CallSession, call_token
@@ -32,7 +33,27 @@ from .session import CallSession, call_token
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 log = logging.getLogger("haggle")
 
-app = FastAPI(title="The Haggle Line")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Refuse to serve real calls with settings that let strangers forge them."""
+    if config.weak_secret_key() and config.LLM_PROVIDER != "mock":
+        raise RuntimeError(
+            "SECRET_KEY in .env is the default or shorter than 16 characters. Anyone "
+            "could forge call tokens with it. Set it to a long random value, e.g. the "
+            "output of: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+        )
+    if not config.VALIDATE_TWILIO_SIGNATURE:
+        log.warning(
+            "VALIDATE_TWILIO_SIGNATURE is off: anyone who finds this server can start "
+            "calls and pose as any caller. Set TWILIO_AUTH_TOKEN and remove "
+            "VALIDATE_TWILIO_SIGNATURE=false from .env before sharing the address."
+        )
+    elif not config.TWILIO_AUTH_TOKEN:
+        log.warning("VALIDATE_TWILIO_SIGNATURE is on but TWILIO_AUTH_TOKEN is empty: every call will be refused.")
+    yield
+
+
+app = FastAPI(title="The Haggle Line", lifespan=lifespan)
 memory = Memory()
 
 VOICES = {"merchant": config.VOICE_MERCHANT, "landlord": config.VOICE_LANDLORD}
@@ -63,6 +84,7 @@ async def health() -> JSONResponse:
 STATIC = Path(__file__).resolve().parent.parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 _VISITOR_ID = re.compile(r"^[a-z0-9]{12,40}$")
+_CALL_SID = re.compile(r"^CA[0-9A-Za-z]{1,40}$")
 _token_log: dict[str, deque] = defaultdict(deque)
 
 
@@ -138,6 +160,34 @@ async def scorecard(call: str = "") -> JSONResponse:
     return JSONResponse({"ready": text is not None, "text": text})
 
 
+@app.get("/live")
+async def live_view(request: Request, call: str = "") -> Response:
+    """The negotiation as it happens, as Server-Sent Events.
+
+    Like /scorecard, it relies on the call's id being long, random and known
+    only to the caller's page. It never shows the opponent's limit until the
+    round is over.
+    """
+    if not _CALL_SID.match(call):
+        return JSONResponse({"error": "Unknown call."}, status_code=404)
+    updates = live.hub.subscribe(call)
+    if updates is None:
+        return JSONResponse({"error": "Too many live views right now."}, status_code=503)
+
+    async def stream():
+        yield "retry: 2000\n\n"
+        async for message in updates:
+            if await request.is_disconnected():
+                break
+            yield ": ping\n\n" if message is None else f"data: {json.dumps(message)}\n\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.post("/twiml")
 async def twiml(request: Request) -> Response:
     form = {k: str(v) for k, v in (await request.form()).items()}
@@ -164,7 +214,7 @@ async def twiml(request: Request) -> Response:
     if voice:
         attrs["voice"] = voice
     attr_text = " ".join(f"{name}={quoteattr(value)}" for name, value in attrs.items())
-    params = {"opponent": opponent.id, "greeting": greeting, "token": call_token(call_sid)}
+    params = {"opponent": opponent.id, "greeting": greeting, "token": call_token(call_sid, caller)}
     param_text = "".join(
         f"<Parameter name={quoteattr(k)} value={quoteattr(v)}/>" for k, v in params.items()
     )
@@ -180,7 +230,9 @@ async def twiml(request: Request) -> Response:
 
 @app.post("/call-ended")
 async def call_ended(request: Request) -> Response:
-    form = await request.form()
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    if not _signed_by_twilio(request, form):
+        return Response(status_code=403)
     log.info(
         "Session %s ended: %s %s",
         form.get("CallSid"), form.get("SessionStatus"), form.get("ErrorMessage") or "",

@@ -6,7 +6,9 @@ import os
 
 from dotenv import load_dotenv
 
-load_dotenv()
+# Tests set HAGGLE_DOTENV=0 so a developer's own .env never leaks into them.
+if os.getenv("HAGGLE_DOTENV", "1") != "0":
+    load_dotenv()
 
 
 def _flag(name: str, default: bool = False) -> bool:
@@ -48,11 +50,20 @@ WEB_ACCESS_CODE = os.getenv("WEB_ACCESS_CODE", "")
 WEB_CALLS_PER_HOUR = int(os.getenv("WEB_CALLS_PER_HOUR", "12"))
 # Shown on the page so people can also dial in, e.g. +1 555 010 0199.
 PUBLIC_PHONE_NUMBER = os.getenv("PUBLIC_PHONE_NUMBER", "")
-# Reject webhooks that are not signed by Twilio. Needs TWILIO_AUTH_TOKEN.
-VALIDATE_TWILIO_SIGNATURE = _flag("VALIDATE_TWILIO_SIGNATURE", False)
+# Reject webhooks that are not signed by Twilio. On by default whenever the
+# auth token is known: without it anyone can fetch a call token from /twiml
+# and open /ws pretending to be any caller.
+VALIDATE_TWILIO_SIGNATURE = _flag("VALIDATE_TWILIO_SIGNATURE", bool(TWILIO_AUTH_TOKEN))
 
-# Caller numbers are stored only as a keyed hash. Change this in production.
-SECRET_KEY = os.getenv("SECRET_KEY", "change-me")
+# Caller numbers are stored only as a keyed hash, and call tokens are signed
+# with this. The server refuses to start with the default (see weak_secret_key).
+DEFAULT_SECRET_KEY = "change-me"
+SECRET_KEY = os.getenv("SECRET_KEY", DEFAULT_SECRET_KEY)
+
+
+def weak_secret_key() -> bool:
+    """True if SECRET_KEY is the default or too short to keep secret."""
+    return SECRET_KEY == DEFAULT_SECRET_KEY or len(SECRET_KEY) < 16
 DB_PATH = os.getenv("DB_PATH", "haggle.db")
 
 # Cost guards: a call is ended after this long or this many caller turns.

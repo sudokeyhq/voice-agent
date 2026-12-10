@@ -118,7 +118,11 @@ class AnthropicLLM:
         if not config.ANTHROPIC_API_KEY:
             raise RuntimeError("ANTHROPIC_API_KEY is not set. Set it, or use LLM_PROVIDER=mock.")
         self._client = AsyncAnthropic(api_key=config.ANTHROPIC_API_KEY)
-        self._system = system
+        # The tools and system prompt never change during a call, so they are
+        # cached: one breakpoint here, plus automatic caching of the growing
+        # conversation in _request. Check usage.cache_read_input_tokens in the
+        # turn log to see it working.
+        self._system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
         self._tools = [
             {"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
             for t in tools
@@ -140,6 +144,9 @@ class AnthropicLLM:
             system=self._system,
             tools=self._tools,
             messages=self._history,
+            # Moves a second breakpoint to the end of the conversation on every
+            # request, so earlier turns are read from the cache too.
+            cache_control={"type": "ephemeral"},
         )
         if tool_choice:
             kwargs["tool_choice"] = tool_choice
@@ -163,7 +170,11 @@ class AnthropicLLM:
             {"role": "user", "content": caller_turn(self._state_line(), caller_text)}
         )
         started = time.monotonic()
-        self.timing = {"model_calls": 0, "tool_calls": 0, "model_first_output": [], "model_seconds": []}
+        self.timing = {
+            "model_calls": 0, "tool_calls": 0, "model_first_output": [], "model_seconds": [],
+            # Input tokens per model call: read from cache / written to it / not cached.
+            "cache_read": [], "cache_write": [], "uncached": [],
+        }
         reported = False
         rounds = 0
         empty_retried = False
@@ -221,6 +232,10 @@ class AnthropicLLM:
                 if not finished and spoken.strip():
                     self._history.append({"role": "assistant", "content": spoken.strip()})
             self.timing["model_seconds"].append(round(time.monotonic() - call_started, 2))
+            usage = getattr(final, "usage", None)
+            self.timing["cache_read"].append(getattr(usage, "cache_read_input_tokens", None) or 0)
+            self.timing["cache_write"].append(getattr(usage, "cache_creation_input_tokens", None) or 0)
+            self.timing["uncached"].append(getattr(usage, "input_tokens", None) or 0)
 
             content: list[dict[str, Any]] = []
             has_output = False

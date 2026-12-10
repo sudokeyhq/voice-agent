@@ -76,7 +76,7 @@ def test_twiml_for_a_new_caller_is_the_merchant(client):
     assert "<ConversationRelay" in xml and 'url="wss://testserver/ws"' in xml
     assert "brass compass" in xml and 'welcomeGreetingInterruptible="none"' in xml
     assert params_from(xml)["opponent"] == "merchant"
-    assert params_from(xml)["token"] == call_token("CA1")
+    assert params_from(xml)["token"] == call_token("CA1", CALLER)
 
 
 def test_connection_without_token_is_ended(client):
@@ -232,3 +232,134 @@ def test_a_rambling_model_is_cut_at_a_sentence_end_but_tools_still_run():
     spoken = asyncio.run(run())
     assert len(spoken.split()) <= session_module.MAX_SPOKEN_WORDS + 8
     assert spoken.rstrip().endswith(".") and ran == ["tool ran after the cut"]
+
+
+# ------------------------------------------------------------------ security
+def test_token_for_one_caller_cannot_be_replayed_as_another(client):
+    params = params_from(twiml(client, sid="CAspoof", caller=CALLER))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({
+            "type": "setup", "callSid": "CAspoof", "from": "+15559990000",
+            "customParameters": params,
+        }))
+        assert json.loads(ws.receive_text()) == {"type": "end"}
+
+
+@pytest.fixture()
+def signed(client, monkeypatch):
+    monkeypatch.setattr(config, "VALIDATE_TWILIO_SIGNATURE", True)
+    monkeypatch.setattr(config, "TWILIO_AUTH_TOKEN", "test-auth-token")
+    return client
+
+
+def _signature(path, form):
+    from twilio.request_validator import RequestValidator
+
+    return RequestValidator("test-auth-token").compute_signature(f"https://testserver{path}", form)
+
+
+def test_unsigned_webhooks_are_refused(signed):
+    form = {"From": CALLER, "To": "+15550000000", "CallSid": "CAsig"}
+    assert signed.post("/twiml", data=form).status_code == 403
+    assert signed.post("/call-ended", data={"CallSid": "CAsig"}).status_code == 403
+    forged = {"x-twilio-signature": "bm90IGEgc2lnbmF0dXJl"}
+    assert signed.post("/twiml", data=form, headers=forged).status_code == 403
+
+
+def test_signed_webhooks_are_accepted(signed):
+    form = {"From": CALLER, "To": "+15550000000", "CallSid": "CAsig"}
+    response = signed.post("/twiml", data=form, headers={"x-twilio-signature": _signature("/twiml", form)})
+    assert response.status_code == 200 and "<ConversationRelay" in response.text
+    ended = {"CallSid": "CAsig", "SessionStatus": "ended"}
+    response = signed.post("/call-ended", data=ended, headers={"x-twilio-signature": _signature("/call-ended", ended)})
+    assert response.status_code == 200
+
+
+def test_server_will_not_start_with_the_default_secret_key(monkeypatch):
+    monkeypatch.setattr(config, "SECRET_KEY", "change-me")
+    monkeypatch.setattr(config, "LLM_PROVIDER", "anthropic")
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        with TestClient(main.app):
+            pass
+    monkeypatch.setattr(config, "SECRET_KEY", "a-long-random-enough-secret")
+    with TestClient(main.app) as started:
+        assert started.get("/health").status_code == 200
+
+
+# ------------------------------------------------------------- ending a call
+@pytest.fixture()
+def no_speech_wait(monkeypatch):
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr("app.session.speech_pause", no_wait)
+
+
+def test_interrupting_the_closing_line_still_ends_the_call(no_speech_wait):
+    """Seen on a live call: the caller talked over the deal line and the line
+    then sat open in silence, because the cut-off turn never started the wrap-up."""
+    import asyncio
+
+    from app.session import CallSession
+
+    class ClosesThenTalks:
+        timing = {}
+
+        def __init__(self, negotiation):
+            self.negotiation = negotiation
+
+        async def respond(self, _text):
+            self.negotiation.caller_offer(self.negotiation.standing)  # deal
+            yield "Done, it is yours "
+            await asyncio.sleep(10)  # still talking when the caller cuts in
+            yield "and a fine choice."
+
+        def note_interruption(self, _heard):
+            pass
+
+    async def run():
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        call = CallSession(send, Memory(":memory:"), require_token=False)
+        await call.handle({"type": "setup", "callSid": "CAi", "from": "+1555", "customParameters": {}})
+        call.llm = ClosesThenTalks(call.negotiation)
+        await call.handle({"type": "prompt", "voicePrompt": "okay, deal", "last": True})
+        await asyncio.sleep(0.05)
+        await call.handle({"type": "interrupt", "utteranceUntilInterrupt": "Done, it is"})
+        # The caller keeps talking; that must not start another turn.
+        await call.handle({"type": "prompt", "voicePrompt": "great thanks", "last": True})
+        await asyncio.wait_for(call._ending, timeout=2)
+        await call.close()
+        return sent, call
+
+    sent, call = asyncio.run(run())
+    assert sent[-1] == {"type": "end"}
+    assert any(m.get("interruptible") is False for m in sent)  # the parting line
+    assert call.turns == 1 and call.scorecard is not None and call.scorecard.deal
+
+
+def test_time_limit_ends_a_call_even_after_the_round_closed(monkeypatch, no_speech_wait):
+    import asyncio
+
+    from app.session import CallSession
+
+    monkeypatch.setattr(config, "MAX_CALL_SECONDS", 0.05)
+
+    async def run():
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        call = CallSession(send, Memory(":memory:"), require_token=False)
+        await call.handle({"type": "setup", "callSid": "CAt", "from": "+1555", "customParameters": {}})
+        call.negotiation.caller_offer(call.negotiation.standing)  # closed, no wrap-up yet
+        await asyncio.sleep(0.1)
+        await asyncio.wait_for(call._ending, timeout=2)
+        await call.close()
+        return sent
+
+    assert asyncio.run(run())[-1] == {"type": "end"}

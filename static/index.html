@@ -42,6 +42,55 @@
   #scorecard pre { margin: 0; white-space: pre-wrap; font: 15px/1.6 ui-monospace, Menlo, Consolas, monospace; }
   .phone { margin-top: 22px; text-align: center; color: var(--muted); font-size: 16px; }
   .phone a { color: var(--ink); font-weight: 600; text-decoration: none; border-bottom: 1px solid var(--brass); }
+  /* Live view: the engine's state as the call happens. */
+  #live { margin-top: 22px; }
+  .live-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 26px; }
+  .pill { font: 600 12px/1 system-ui, sans-serif; padding: 7px 11px; border-radius: 999px; background: var(--paper); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+  .pill.deal { background: #e6eed9; color: #3f5a22; border-color: #c4d4a8; }
+  .pill.no_deal { background: #f4dfda; color: var(--stop); border-color: #e3bdb4; }
+  .gauge { position: relative; padding: 30px 0 52px; }
+  .track { position: relative; height: 10px; border-radius: 999px; background: linear-gradient(90deg, #e9dfcb, #d9ccb4); }
+  .gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, rgba(169,119,43,.35) 0 6px, rgba(169,119,43,.15) 6px 12px); border-radius: 999px; transition: left .6s ease, width .6s ease; }
+  .mark { position: absolute; top: -6px; width: 0; transition: left .6s cubic-bezier(.3,1.3,.5,1); }
+  .mark::before { content: ""; position: absolute; left: -2px; top: 0; width: 4px; height: 22px; border-radius: 2px; background: var(--ink); }
+  .mark .tag { position: absolute; left: 0; transform: translateX(-50%); white-space: nowrap; font: 13px/1 system-ui, sans-serif; color: var(--muted); }
+  .mark .tag b { font: 600 15px/1 system-ui, sans-serif; color: var(--ink); }
+  .mark.them::before { background: var(--brass); }
+  .mark.them .tag { bottom: 12px; }
+  .mark.you .tag { top: 30px; }
+  .mark.floor::before { background: transparent; border-left: 2px dashed #3f5a22; width: 0; left: -1px; }
+  .mark.floor .tag { top: 50px; color: #3f5a22; font-weight: 600; }
+  .mark.edge-l .tag { transform: none; left: -4px; }
+  .mark.edge-r .tag { transform: translateX(-100%); left: 4px; }
+  .scale { display: flex; justify-content: space-between; font: 12px/1 system-ui, sans-serif; color: var(--muted); margin-top: -40px; }
+  .meters { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 42px; }
+  .meter .label { font: 600 11px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--brass-dark); margin-bottom: 9px; }
+  .meter .value { font: 14px/1.3 system-ui, sans-serif; color: var(--muted); margin-top: 7px; }
+  .bar { height: 8px; border-radius: 999px; background: #e9dfcb; overflow: hidden; }
+  #mood-fill { height: 100%; width: 60%; border-radius: 999px; transition: width .6s ease, background-color .6s ease; }
+  #interest-dots { display: flex; gap: 7px; height: 8px; align-items: center; }
+  #interest-dots span { width: 22px; height: 8px; border-radius: 999px; background: #e9dfcb; transition: background-color .4s ease; }
+  #interest-dots span.on { background: var(--brass); }
+  .banner { margin-top: 22px; padding: 14px 16px; border-radius: 10px; background: var(--brass); color: #fff; font: 15px/1.4 system-ui, sans-serif; animation: pop .45s cubic-bezier(.3,1.5,.5,1); }
+  .banner strong { display: block; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; opacity: .85; margin-bottom: 3px; }
+  @keyframes pop { from { transform: scale(.92); opacity: 0; } to { transform: none; opacity: 1; } }
+  .moments { list-style: none; padding: 0; margin: 22px 0 0; font: 14px/1.45 system-ui, sans-serif; }
+  .moments li { padding: 7px 0 7px 18px; border-top: 1px solid var(--line); position: relative; color: var(--ink); animation: pop .35s ease; }
+  .moments li::before { content: ""; position: absolute; left: 2px; top: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+  .moments li.offer::before { background: var(--ink); }
+  .moments li.drop::before { background: var(--brass); }
+  .moments li.found { color: var(--brass-dark); font-weight: 600; }
+  .moments li.found::before { background: var(--brass); box-shadow: 0 0 0 3px rgba(169,119,43,.25); }
+  .moments li.good::before { background: #5c7a3a; }
+  .moments li.warn { color: var(--stop); }
+  .moments li.warn::before { background: var(--stop); }
+  .moments li.deal { font-weight: 600; }
+  .moments li.deal::before { background: #3f5a22; }
+  .moments li.move, .moments li.end { color: var(--muted); }
+  .result { font: 15px/1.5 system-ui, sans-serif; color: var(--muted); margin: 20px 0 0; }
+  .result b { color: var(--ink); }
+  @media (max-width: 480px) { .meters { grid-template-columns: 1fr; } body { padding: 32px 16px; } h1 { font-size: 36px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -58,6 +107,37 @@
     <p id="status">Checking the line&hellip;</p>
   </div>
 
+  <section id="live" class="card" hidden aria-live="polite">
+    <div class="live-head">
+      <div class="kicker" id="live-who">On the line</div>
+      <span class="pill" id="live-status">Haggling</span>
+    </div>
+    <div class="gauge">
+      <div class="track">
+        <div class="gap" id="gap"></div>
+        <div class="mark them" id="mark-them"><span class="tag"><span id="them-name">Their price</span> <b id="them-price"></b></span></div>
+        <div class="mark you" id="mark-you" hidden><span class="tag">You <b id="you-price"></b></span></div>
+        <div class="mark floor" id="mark-floor" hidden><span class="tag">Could have had <span id="floor-price"></span></span></div>
+      </div>
+    </div>
+    <div class="scale"><span id="scale-lo"></span><span id="scale-hi"></span></div>
+    <div class="meters">
+      <div class="meter">
+        <div class="label">Mood</div>
+        <div class="bar"><div id="mood-fill"></div></div>
+        <div class="value" id="mood-word"></div>
+      </div>
+      <div class="meter">
+        <div class="label">Hidden interests</div>
+        <div id="interest-dots"></div>
+        <div class="value" id="interest-count"></div>
+      </div>
+    </div>
+    <div class="banner" id="banner" hidden><strong>Hidden interest found!</strong><span id="banner-text"></span></div>
+    <p class="result" id="result" hidden></p>
+    <ul class="moments" id="moments"></ul>
+  </section>
+
   <div id="scorecard" class="card">
     <h2>Your scorecard</h2>
     <pre id="scorecard-text"></pre>
@@ -68,7 +148,7 @@
   <ol>
     <li>Allow the microphone when your browser asks.</li>
     <li>He names a price. Say a lower one. Ask him why it costs what it costs.</li>
-    <li>Agree a price or walk away. Your scorecard appears here.</li>
+    <li>Watch the price move as you talk. Agree a price or walk away; your scorecard appears here.</li>
     <li>Call again. The line remembers you.</li>
   </ol>
 </main>
@@ -80,7 +160,7 @@
   var muteButton = document.getElementById('mute');
   var codeInput = document.getElementById('code');
   var statusLine = document.getElementById('status');
-  var device = null, call = null, callSid = null;
+  var device = null, call = null, callSid = null, liveStream = null, bannerTimer = null;
 
   function say(text, kind) { statusLine.textContent = text; statusLine.className = kind || ''; }
 
@@ -124,8 +204,117 @@
       .catch(function () {});
   }
 
+  // ------------------------------------------------------------ live view
+  function el(id) { return document.getElementById(id); }
+
+  function place(mark, value, lo, hi) {
+    var pct = Math.max(0, Math.min(100, 100 * (value - lo) / (hi - lo)));
+    mark.style.left = pct + '%';
+    mark.classList.toggle('edge-l', pct < 12);
+    mark.classList.toggle('edge-r', pct > 88);
+    return pct;
+  }
+
+  function moodColour(mood) {
+    return mood >= 70 ? '#5c7a3a' : mood >= 40 ? '#a9772b' : mood >= 15 ? '#c0702a' : '#9c3b2e';
+  }
+
+  function showBanner(text) {
+    el('banner-text').textContent = text;
+    var banner = el('banner');
+    banner.hidden = true;
+    void banner.offsetWidth;  // restart the pop animation
+    banner.hidden = false;
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(function () { banner.hidden = true; }, 5000);
+  }
+
+  function addMoments(moments) {
+    var list = el('moments');
+    moments.forEach(function (m) {
+      var item = document.createElement('li');
+      item.className = m.kind;
+      item.textContent = m.text;
+      list.insertBefore(item, list.firstChild);
+      if (m.kind === 'found') showBanner(m.text.replace(/^Hidden interest found: /, ''));
+    });
+    while (list.children.length > 7) list.removeChild(list.lastChild);
+  }
+
+  function renderLive(state) {
+    var lo = Math.min(state.gauge_min, state.your_offer || state.gauge_min), hi = state.open;
+    el('live-who').textContent = state.opponent + ' ' + state.title;
+    el('them-name').textContent = state.opponent.replace(/^Mr\. /, '');
+    el('them-price').textContent = state.price;
+    el('scale-lo').textContent = lo;
+    el('scale-hi').textContent = hi + ' opening';
+    var them = place(el('mark-them'), state.price, lo, hi);
+    var you = them;
+    if (state.your_offer != null) {
+      el('mark-you').hidden = false;
+      el('you-price').textContent = state.your_offer;
+      you = place(el('mark-you'), state.your_offer, lo, hi);
+    }
+    var gap = el('gap');
+    gap.style.left = Math.min(you, them) + '%';
+    gap.style.width = Math.abs(them - you) + '%';
+    el('mood-fill').style.width = state.mood + '%';
+    el('mood-fill').style.backgroundColor = moodColour(state.mood);
+    el('mood-word').textContent = state.mood_word.charAt(0).toUpperCase() + state.mood_word.slice(1);
+    var dots = el('interest-dots');
+    dots.textContent = '';
+    for (var i = 0; i < state.interests_total; i++) {
+      var dot = document.createElement('span');
+      if (i < state.interests_found) dot.className = 'on';
+      dots.appendChild(dot);
+    }
+    el('interest-count').textContent = state.interests_found + ' of ' + state.interests_total + ' found';
+    var status = el('live-status');
+    status.className = 'pill ' + state.status;
+    status.textContent = state.status === 'deal' ? 'Deal at ' + state.final
+      : state.status === 'no_deal' ? 'No deal' : 'Haggling';
+    if (state.reveal) {
+      // Only after the round does the page learn what was possible.
+      el('mark-floor').hidden = false;
+      el('floor-price').textContent = state.reveal.floor;
+      place(el('mark-floor'), state.reveal.floor, Math.min(lo, state.reveal.floor), hi);
+      var result = el('result');
+      result.textContent = '';
+      var score = document.createElement('b');
+      score.textContent = 'Score ' + state.reveal.score + '/100, ' + state.reveal.label + '. ';
+      result.appendChild(score);
+      result.appendChild(document.createTextNode('The dashed line is the best price anyone could have reached.'));
+      result.hidden = false;
+    }
+  }
+
+  function resetLive() {
+    if (liveStream) { liveStream.close(); liveStream = null; }
+    el('live').hidden = true;
+    el('moments').textContent = '';
+    el('mark-you').hidden = true;
+    el('mark-floor').hidden = true;
+    el('banner').hidden = true;
+    el('result').hidden = true;
+  }
+
+  function followLive(sid) {
+    if (!sid || !window.EventSource) return;
+    liveStream = new EventSource('/live?call=' + encodeURIComponent(sid));
+    // Every (re)connection replays the story so far, so start the list afresh.
+    liveStream.addEventListener('open', function () { el('moments').textContent = ''; });
+    liveStream.onmessage = function (event) {
+      var message = JSON.parse(event.data);
+      el('live').hidden = false;
+      renderLive(message.state);
+      addMoments(message.moments);
+      if (message.ended && liveStream) { liveStream.close(); liveStream = null; }
+    };
+  }
+
   function startCall() {
     callButton.disabled = true;
+    resetLive();
     document.getElementById('scorecard').style.display = 'none';
     say('Connecting…');
     fetch('/token', {
@@ -148,6 +337,7 @@
         say('Ringing…');
         call.on('accept', function () {
           callSid = call.parameters && call.parameters.CallSid;
+          followLive(callSid);
           muteButton.hidden = false;
           muteButton.textContent = 'Mute my microphone';
           say('Connected. Start haggling.', 'live');
@@ -155,6 +345,8 @@
         call.on('disconnect', function () {
           idle('Call ended. Fetching your scorecard…');
           showScorecard(12);
+          // The final reveal arrives just after hang-up; stop listening soon after.
+          setTimeout(function () { if (liveStream) { liveStream.close(); liveStream = null; } }, 20000);
         });
         call.on('cancel', function () { idle('Call cancelled.'); });
         call.on('error', function (error) { idle(error.message || 'The call failed.', 'bad'); });

@@ -162,9 +162,11 @@ class Negotiation:
         if not self.is_open:
             return self._closed()
         try:
-            amount = int(round(float(amount)))
+            amount = float(amount)
         except (TypeError, ValueError):
             return self._hold("You did not catch the number. Ask them to repeat it.")
+        amount = self._reread(amount)
+        amount = int(round(amount))
         if amount <= 0:
             return self._hold("That was not a serious number. Ask for a real offer.")
         # Speech recognition mangles numbers ("sixteen seventy" -> "$15.70").
@@ -240,6 +242,27 @@ class Negotiation:
             )
         self._concede_to(nxt)
         return self._counter("Their offer is too low to accept.")
+
+    def _reread(self, amount: float) -> float:
+        """Scale back up a price that speech recognition shrank.
+
+        "Fifteen hundred" often arrives as 15, "$15.70" as 15.7 and "sixteen
+        fifty" as 165. For an opponent whose prices are said in hundreds, a
+        number that fits the range only once multiplied by 100 or 10 is taken
+        as that, and logged so the live view can say so.
+        """
+        opp = self.opp
+        if not opp.spoken_in_hundreds or amount <= 0 or amount >= opp.sane_min:
+            return amount
+        fits = [
+            amount * factor
+            for factor in (100, 10)
+            if opp.sane_min <= amount * factor <= opp.open_price * 1.25
+        ]
+        if len(fits) != 1:
+            return amount
+        self._log("reread_number", heard=amount, amount=int(round(fits[0])))
+        return fits[0]
 
     def note_move(
         self, move: str, trade_id: str | None = None, quote: str | None = None
@@ -380,6 +403,29 @@ class Negotiation:
                 "the reaction you already gave."
             )
         return result
+
+    def snapshot(self) -> dict[str, Any]:
+        """What the live view on the browser page may show while the round is open.
+
+        Never the limit or the floor: those are revealed only after the round,
+        in the scorecard, so the page cannot be used to cheat.
+        """
+        opp = self.opp
+        return {
+            "opponent": opp.name,
+            "title": opp.title,
+            "unit": opp.unit,
+            "open": opp.open_price,
+            "gauge_min": opp.gauge_min,
+            "price": self.standing,
+            "your_offer": self.caller_last,
+            "mood": max(0, min(100, self.mood)),
+            "mood_word": self._mood_word(),
+            "interests_found": len(set(self.discovered) | set(self.traded)),
+            "interests_total": len(opp.interests),
+            "status": self.status,
+            "final": self.final,
+        }
 
     def state_line(self) -> str:
         """A one-line reminder sent with every caller turn."""

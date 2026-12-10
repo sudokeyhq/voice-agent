@@ -15,7 +15,7 @@ import re
 import time
 from typing import Any, Awaitable, Callable
 
-from . import config, sms
+from . import config, live, sms
 from .engine import Negotiation
 from .llm import build_system_prompt, make_llm
 from .memory import Memory, choose_opponent, greeting_for, next_step_line
@@ -35,9 +35,14 @@ async def speech_pause(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
-def call_token(call_sid: str) -> str:
-    """Proof that a WebSocket connection was started by our own TwiML."""
-    return hmac.new(config.SECRET_KEY.encode(), call_sid.encode(), hashlib.sha256).hexdigest()[:24]
+def call_token(call_sid: str, caller: str) -> str:
+    """Proof that a WebSocket connection was started by our own TwiML.
+
+    It covers the caller's number as well as the call, so a token issued for
+    one call cannot be replayed with someone else's number in the setup message.
+    """
+    message = f"{call_sid}\n{caller}".encode()
+    return hmac.new(config.SECRET_KEY.encode(), message, hashlib.sha256).hexdigest()[:32]
 
 
 def history_line(opponent, history) -> str:
@@ -56,8 +61,13 @@ def history_line(opponent, history) -> str:
 
 
 class CallSession:
-    def __init__(self, send: Send, memory: Memory, require_token: bool = True):
+    def __init__(
+        self, send: Send, memory: Memory, require_token: bool = True, live_hub: live.LiveHub | None = None
+    ):
         self._send = send
+        self._live = live_hub or live.hub
+        self._published = 0  # engine events already sent to the live view
+        self._price_seen = 0
         self._memory = memory
         self._require_token = require_token
         self.negotiation: Negotiation | None = None
@@ -74,6 +84,7 @@ class CallSession:
         self._watchdog: asyncio.Task | None = None
         self._finalized = False
         self._closing = False
+        self._spoken = ""  # what the current turn has sent so far
 
     # ---------------------------------------------------------------- incoming
     async def handle(self, message: dict[str, Any]) -> None:
@@ -100,7 +111,7 @@ class CallSession:
         self.line = message.get("to", "")
         params = message.get("customParameters") or {}
         if self._require_token and not hmac.compare_digest(
-            params.get("token", ""), call_token(self.call_sid)
+            params.get("token", ""), call_token(self.call_sid, self.caller)
         ):
             log.warning("Rejected a connection without a valid call token")
             await self._send({"type": "end"})
@@ -110,20 +121,45 @@ class CallSession:
         opponent = OPPONENTS.get(params.get("opponent", "")) or choose_opponent(history)
         greeting = params.get("greeting") or greeting_for(opponent, history)
         self.negotiation = Negotiation(opponent)
+        self._price_seen = self.negotiation.standing
         self.llm = make_llm(
             build_system_prompt(opponent, greeting, history_line(opponent, history)),
             self.negotiation.tool_specs(),
-            self.negotiation.dispatch,
+            self._dispatch,
             self.negotiation.state_line,
             speaker=opponent.name,
         )
         self._watchdog = asyncio.create_task(self._time_limit())
+        self._publish()
         log.info("Call %s: %s vs %s", self.call_sid, self.caller[:5] + "...", opponent.id)
+
+    # --------------------------------------------------------------- live view
+    def _dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Run the model's tool call, then show the browser page what changed."""
+        result = self.negotiation.dispatch(name, args)
+        self._publish()
+        return result
+
+    def _publish(self, ended: bool = False) -> None:
+        if self.negotiation is None or not self.call_sid:
+            return
+        events = self.negotiation.events[self._published:]
+        self._published = len(self.negotiation.events)
+        state = self.negotiation.snapshot()
+        if self.scorecard is not None:
+            # The round is over: now the page may show what was possible.
+            card = self.scorecard
+            state["reveal"] = {"floor": card.best_floor, "score": card.total, "label": card.label}
+        found = live.moments(events, self.negotiation.opp, self._price_seen, state["price"])
+        self._price_seen = state["price"]
+        self._live.publish(self.call_sid, state, found, ended=ended)
 
     async def _start_turn(self, text: str) -> None:
         if self._closing:
             return
         await self._cancel_turn()
+        if self._closing:
+            return  # the turn we just cut off had already closed the deal
         self.turns += 1
         self._turn = asyncio.create_task(self._run_turn(text))
 
@@ -141,10 +177,19 @@ class CallSession:
 
     # ------------------------------------------------------------------ a turn
     async def _run_turn(self, text: str) -> None:
-        started = time.monotonic()
+        try:
+            await self._speak_turn(text, time.monotonic())
+        finally:
+            # Runs even when the caller cut in: if the engine closed the round
+            # during this turn, the call must still be wrapped up, or it stays
+            # open in silence (the time limit only watches open rounds).
+            self._after_turn(self._spoken)
+
+    async def _speak_turn(self, text: str, started: float) -> None:
         first_token_at = None
         said = ""
         trimmed = False
+        self._spoken = ""
         try:
             async for chunk in self.llm.respond(text):
                 chunk = _UNSPEAKABLE.sub("", chunk)
@@ -163,6 +208,7 @@ class CallSession:
                     if cut:
                         chunk, trimmed = chunk[: cut.end()], True
                 said += chunk
+                self._spoken = said
                 await self._send({"type": "text", "token": chunk, "last": False})
         except asyncio.CancelledError:
             raise
@@ -182,11 +228,16 @@ class CallSession:
             len(said.split()), " (trimmed)" if trimmed else "",
             getattr(self.llm, "timing", {}) or "-", text, said.strip(),
         )
+        self._spoken = said
 
-        over_limit = self.turns >= config.MAX_TURNS
-        if over_limit and self.negotiation.is_open:
+    def _after_turn(self, said: str) -> None:
+        """End the round if it is over: by deal, walk-out or the turn limit."""
+        if self._closing:
+            return
+        if self.turns >= config.MAX_TURNS and self.negotiation.is_open:
             self.negotiation.end_call("turn_limit")
-        if not self.negotiation.is_open and not self._closing:
+            self._publish()
+        if not self.negotiation.is_open:
             # Wrap-up runs as its own task so a late interruption cannot cancel it.
             self._closing = True
             self._ending = asyncio.create_task(self._wrap_up(said))
@@ -215,21 +266,25 @@ class CallSession:
         self._memory.record(self.caller, self.call_sid, card, self.negotiation.events)
         after = self._memory.history(self.caller)
         self.scorecard = card
+        self._publish()  # reveals the floor and score on the page
         self.sms_body = card.to_sms(next_step_line(self.negotiation.opp, after))
         self._memory.save_scorecard_text(self.call_sid, self.sms_body)
         await sms.send_scorecard(self.caller, self.line, self.sms_body)
 
     async def _time_limit(self) -> None:
         await asyncio.sleep(config.MAX_CALL_SECONDS)
-        if self.negotiation and self.negotiation.is_open and not self._closing:
+        # Ends the call whatever the round's state, so no call can outlive this.
+        if self.negotiation and not self._closing:
             log.info("Call %s hit the time limit", self.call_sid)
             self._closing = True
             await self._cancel_turn()
-            self.negotiation.end_call("time_limit")
+            self.negotiation.end_call("time_limit")  # no-op if already closed
+            self._publish()
             self._ending = asyncio.create_task(self._wrap_up())
 
     async def close(self) -> None:
         """The WebSocket closed: the caller hung up, or we ended the call."""
+        self._closing = True  # nothing may start a wrap-up on a closed socket
         current = asyncio.current_task()
         for task in (self._turn, self._watchdog, self._ending):
             if task and task is not current and not task.done():
@@ -238,3 +293,4 @@ class CallSession:
         if self.negotiation and self.negotiation.is_open:
             self.negotiation.end_call("hung_up")
         await self._finalize()
+        self._publish(ended=True)

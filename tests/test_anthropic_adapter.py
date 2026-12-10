@@ -187,3 +187,16 @@ def test_missing_key_is_a_clear_error(monkeypatch):
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
     with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
         llm.AnthropicLLM("s", [], lambda n, a: {}, lambda: "")
+
+
+def test_system_prompt_and_conversation_are_cached(monkeypatch):
+    model, _negotiation, fake = make(monkeypatch, [
+        [tool("caller_offer", amount=40)],
+        [text("99 dollars.")],
+    ])
+    asyncio.run(collect(model, "forty"))
+    for request in fake.requests:
+        assert request["system"][-1]["cache_control"] == {"type": "ephemeral"}
+        assert request["system"][-1]["text"] == "system"
+        assert request["cache_control"] == {"type": "ephemeral"}
+    assert len(model.timing["cache_read"]) == 2  # one entry per model call

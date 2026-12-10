@@ -164,8 +164,11 @@ def test_misheard_numbers_are_checked_once_before_they_count():
     assert n.caller_last == 1650 and n.standing == price
     # Said again, it is taken at face value.
     assert n.caller_offer(1570)["decision"] != "confirm" and n.caller_last == 1570
-    # "$16.50" is far outside any rent.
-    assert Negotiation(LANDLORD).caller_offer(16.5)["decision"] == "confirm"
+    # "$16.50" is far outside any rent, but fits once read as hundreds: 1650.
+    reread = Negotiation(LANDLORD)
+    assert reread.caller_offer(16.5)["decision"] != "confirm" and reread.caller_last == 1650
+    # A number that fits no reading is still checked with the caller.
+    assert Negotiation(LANDLORD).caller_offer(2)["decision"] == "confirm"
 
 
 def test_no_move_changes_nothing():
@@ -186,3 +189,20 @@ def test_setup_script_accepts_a_pasted_url():
     assert clean_host("abc.ngrok-free.dev/") == "abc.ngrok-free.dev"
     assert clean_host("https://abc.ngrok-free.dev/twiml") == "abc.ngrok-free.dev"
     assert clean_host("localhost") == ""
+
+
+def test_a_rent_said_in_hundreds_is_scaled_back_up():
+    """Seen on a live call: "fifteen hundred" reached the model as 15, the
+    engine asked the caller to repeat it, and the caller hung up."""
+    for heard, meant in ((15, 1500), (15.7, 1570), (16.5, 1650), (165, 1650)):
+        n = Negotiation(LANDLORD)
+        result = n.caller_offer(heard)
+        assert result["decision"] != "confirm" and n.caller_last == meant, heard
+        assert n.events[0] == {**n.events[0], "kind": "reread_number", "amount": meant}
+
+
+def test_only_numbers_that_fit_one_way_are_scaled():
+    n = Negotiation(LANDLORD)
+    assert n.caller_offer(3)["decision"] == "confirm"  # 300 and 30 both fit nothing
+    m = Negotiation(MERCHANT)  # Silas's prices are small: 3 means 3
+    assert m.caller_offer(3)["decision"] == "confirm" and m.caller_last is None

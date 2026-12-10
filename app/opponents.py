@@ -49,6 +49,10 @@ class Opponent:
     hints: str = ""
     start_mood: int = 60
     sane_min: int = 0  # a caller number below this was probably misheard
+    gauge_min: int = 0  # left end of the live price gauge on the browser page
+    # Prices said as "fifteen hundred", which speech recognition often turns
+    # into "15" or "$15.00". The engine scales such a number back up.
+    spoken_in_hundreds: bool = False
     pressure_style: str = ""
     lesson: str = ""  # which real-life mistake this opponent trains against
 
@@ -126,6 +130,7 @@ MERCHANT = Opponent(
     ),
     hints="compass, Silas, dollars, cash, deal, final sale, no returns, forty, fifty, sixty, seventy, eighty, ninety, a hundred",
     sane_min=5,
+    gauge_min=20,
     lesson="Anchoring low and making the other side justify their price.",
 )
 
@@ -203,6 +208,8 @@ LANDLORD = Opponent(
         "seventeen hundred, seventeen fifty, eighteen hundred"
     ),
     sane_min=1000,
+    gauge_min=1400,
+    spoken_in_hundreds=True,
     start_mood=50,
     pressure_style=(
         "Use pressure a calm caller can withstand: talk as if it is decided, "
