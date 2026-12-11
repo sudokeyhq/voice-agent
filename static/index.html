@@ -42,8 +42,8 @@
   .sc-badge { font: 600 10px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--brass-dark); background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 5px 8px; white-space: nowrap; }
   .sc-title { display: block; font: 600 11px/1.4 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
   .sc-pitch { display: block; font: 14px/1.45 system-ui, sans-serif; color: var(--ink); margin-top: 8px; }
-  .sc-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; font: 13px/1.4 system-ui, sans-serif; color: var(--muted); }
-  .sc-meta .won { color: #3f5a22; font-weight: 600; }
+  .sc-meta { display: block; margin-top: 10px; font: 13px/1.4 system-ui, sans-serif; color: var(--muted); }
+  .sc-meta.won { color: #3f5a22; font-weight: 600; }
   .kicker { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--brass-dark); }
   h1 { font-size: 44px; line-height: 1.05; margin: 10px 0 14px; font-weight: 400; letter-spacing: -.01em; }
   p.lede { color: var(--muted); margin: 0 0 30px; }
@@ -224,10 +224,6 @@
   var visitor = visitorId();
 
   // ------------------------------------------------------------ scenarios
-  function money(amount, unit) {
-    return '$' + amount.toLocaleString('en-US') + unit.replace(/^dollars/, '');
-  }
-
   function record(s) {
     if (!s.attempts) return { text: 'Not tried yet', won: false };
     if (s.beaten) return { text: 'Beaten · best ' + s.best + '/100', won: true };
@@ -271,11 +267,9 @@
       var title = document.createElement('span'); title.className = 'sc-title'; title.textContent = s.title;
       var pitch = document.createElement('span'); pitch.className = 'sc-pitch'; pitch.textContent = s.pitch;
       var meta = document.createElement('span'); meta.className = 'sc-meta';
-      var opens = document.createElement('span'); opens.textContent = 'Opens at ' + money(s.open, s.unit);
       var rec = record(s);
-      var score = document.createElement('span'); score.textContent = rec.text;
-      if (rec.won) score.className = 'won';
-      meta.appendChild(opens); meta.appendChild(score);
+      meta.textContent = rec.text;
+      if (rec.won) meta.classList.add('won');
       [input, top, title, pitch, meta].forEach(function (part) { card.appendChild(part); });
       list.appendChild(card);
     });

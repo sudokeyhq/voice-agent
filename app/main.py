@@ -174,8 +174,6 @@ async def scenarios(visitor: str = "") -> JSONResponse:
                 "title": o.title,
                 "pitch": o.pitch,
                 "lesson": o.lesson,
-                "open": o.open_price,
-                "unit": o.unit,
                 "attempts": history.attempts.get(o.id, 0) if history else 0,
                 "best": history.best.get(o.id) if history else None,
                 "beaten": history.beaten(o.id) if history else False,
