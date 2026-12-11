@@ -88,6 +88,11 @@
   .pill { font: 600 12px/1 system-ui, sans-serif; padding: 7px 11px; border-radius: 999px; background: var(--paper); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
   .pill.deal { background: #e6eed9; color: #3f5a22; border-color: #c4d4a8; }
   .pill.no_deal { background: #f4dfda; color: var(--stop); border-color: #e3bdb4; }
+  /* Countdown, shown once the line warns that time is nearly up. */
+  .live-pills { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .pill.timer { background: #fbecc8; color: var(--brass-dark); border-color: #e8cf94; font-variant-numeric: tabular-nums; }
+  .pill.timer.urgent { background: #f4dfda; color: var(--stop); border-color: #e3bdb4; animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .55; } }
   .gauge { position: relative; padding: 30px 0 52px; }
   .track { position: relative; height: 10px; border-radius: 999px; background: linear-gradient(90deg, #e9dfcb, #d9ccb4); }
   .gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, rgba(169,119,43,.35) 0 6px, rgba(169,119,43,.15) 6px 12px); border-radius: 999px; transition: left .6s ease, width .6s ease; }
@@ -167,7 +172,10 @@
   <section id="live" class="card" hidden aria-live="polite">
     <div class="live-head">
       <div class="kicker" id="live-who">On the line</div>
-      <span class="pill" id="live-status">Haggling</span>
+      <div class="live-pills">
+        <span class="pill timer" id="live-timer" hidden role="timer" aria-live="off"></span>
+        <span class="pill" id="live-status">Haggling</span>
+      </div>
     </div>
     <div class="gauge">
       <div class="track">
@@ -219,6 +227,7 @@
   var codeInput = document.getElementById('code');
   var statusLine = document.getElementById('status');
   var device = null, call = null, callSid = null, liveStream = null, bannerTimer = null;
+  var endsAt = null, countdown = null;
   var categories = [], scenarios = [], chosen = null, shownCat = null, suggested = null;
 
   function say(text, kind) { statusLine.textContent = text; statusLine.className = kind || ''; }
@@ -411,7 +420,37 @@
     while (list.children.length > 7) list.removeChild(list.lastChild);
   }
 
+  // The server says how many seconds are left once it warns that time is
+  // nearly up; from then on the page counts down on its own clock.
+  function tickTimer() {
+    var timer = el('live-timer');
+    if (endsAt === null) { timer.hidden = true; return; }
+    var left = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+    timer.textContent = Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2) + ' left';
+    timer.classList.toggle('urgent', left <= 20);
+    timer.hidden = false;
+    if (left === 0) stopTimer(true);
+  }
+
+  function stopTimer(keepShown) {
+    if (countdown) { clearInterval(countdown); countdown = null; }
+    if (!keepShown) { endsAt = null; el('live-timer').hidden = true; }
+  }
+
+  function updateTimer(state) {
+    if (state.status !== 'open' || state.seconds_left == null) {
+      if (state.status !== 'open') stopTimer(false);
+      return;
+    }
+    if (endsAt === null) {
+      endsAt = Date.now() + state.seconds_left * 1000;
+      countdown = setInterval(tickTimer, 250);
+    }
+    tickTimer();
+  }
+
   function renderLive(state) {
+    updateTimer(state);
     // The gauge runs from the opening figure to the far end: leftwards for a
     // seller, rightwards for an employer. It stretches to fit the caller's number.
     var ends = [state.open, state.gauge_end];
@@ -472,6 +511,7 @@
     el('mark-floor').hidden = true;
     el('banner').hidden = true;
     el('result').hidden = true;
+    stopTimer(false);
   }
 
   function followLive(sid) {
