@@ -44,6 +44,18 @@
   .sc-pitch { display: block; font: 14px/1.45 system-ui, sans-serif; color: var(--ink); margin-top: 8px; }
   .sc-meta { display: block; margin-top: 10px; font: 13px/1.4 system-ui, sans-serif; color: var(--muted); }
   .sc-meta.won { color: #3f5a22; font-weight: 600; }
+  /* One tab per kind of negotiation; the cards below are the people in it. */
+  .cat-tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; }
+  .cat-tabs button {
+    width: auto; flex: 1; padding: 9px 6px; border-radius: 999px; background: transparent; color: var(--muted);
+    font: 600 13px/1 system-ui, sans-serif; position: relative;
+  }
+  .cat-tabs button:hover:not(:disabled) { background: var(--paper); color: var(--ink); }
+  .cat-tabs button[aria-selected="true"] { background: var(--brass); color: #fff; }
+  .cat-tabs button.holds-pick:not([aria-selected="true"])::after {
+    content: ""; position: absolute; top: 6px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--brass);
+  }
+  .cat-blurb { font: 13px/1.45 system-ui, sans-serif; color: var(--muted); margin: 0 4px 12px; }
   .kicker { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--brass-dark); }
   h1 { font-size: 44px; line-height: 1.05; margin: 10px 0 14px; font-weight: 400; letter-spacing: -.01em; }
   p.lede { color: var(--muted); margin: 0 0 30px; }
@@ -139,7 +151,9 @@
 
 <fieldset class="scenarios" id="scenarios" hidden>
   <legend class="kicker">Choose who answers</legend>
-  <div id="scenario-list"></div>
+  <div class="cat-tabs" id="cat-tabs" role="tablist" aria-label="Kind of negotiation"></div>
+  <p class="cat-blurb" id="cat-blurb"></p>
+  <div id="scenario-list" role="tabpanel"></div>
 </fieldset>
 
 <main>
@@ -205,7 +219,7 @@
   var codeInput = document.getElementById('code');
   var statusLine = document.getElementById('status');
   var device = null, call = null, callSid = null, liveStream = null, bannerTimer = null;
-  var scenarios = [], chosen = null;
+  var categories = [], scenarios = [], chosen = null, shownCat = null, suggested = null;
 
   function say(text, kind) { statusLine.textContent = text; statusLine.className = kind || ''; }
 
@@ -235,6 +249,12 @@
     return pick ? 'Call ' + pick.name : 'Call the line';
   }
 
+  function categoryOf(id) {
+    return categories.filter(function (c) {
+      return c.personas.some(function (p) { return p.id === id; });
+    })[0];
+  }
+
   function choose(id) {
     chosen = id;
     try { localStorage.setItem('haggle-scenario', id); } catch (e) {}
@@ -243,41 +263,75 @@
       card.classList.toggle('selected', on);
       card.querySelector('input').checked = on;
     });
+    var home = categoryOf(id);
+    Array.prototype.forEach.call(document.querySelectorAll('.cat-tabs button'), function (tab) {
+      tab.classList.toggle('holds-pick', !!home && tab.getAttribute('data-cat') === home.id);
+    });
     if (!call) callButton.textContent = callLabel();
   }
 
-  function renderScenarios(data) {
-    scenarios = data.scenarios;
+  function personaCard(s) {
+    var card = document.createElement('label');
+    card.className = 'scenario';
+    card.setAttribute('data-id', s.id);
+    var input = document.createElement('input');
+    input.type = 'radio'; input.name = 'scenario'; input.value = s.id;
+    input.addEventListener('change', function () { choose(s.id); });
+    var top = document.createElement('span'); top.className = 'sc-top';
+    var name = document.createElement('span'); name.className = 'sc-name'; name.textContent = s.name;
+    top.appendChild(name);
+    if (s.id === suggested) {
+      var badge = document.createElement('span'); badge.className = 'sc-badge'; badge.textContent = 'Up next';
+      top.appendChild(badge);
+    }
+    var title = document.createElement('span'); title.className = 'sc-title'; title.textContent = s.title;
+    var pitch = document.createElement('span'); pitch.className = 'sc-pitch'; pitch.textContent = s.pitch;
+    var meta = document.createElement('span'); meta.className = 'sc-meta';
+    var rec = record(s);
+    meta.textContent = rec.text;
+    if (rec.won) meta.classList.add('won');
+    [input, top, title, pitch, meta].forEach(function (part) { card.appendChild(part); });
+    return card;
+  }
+
+  // Show one kind of negotiation. Switching tabs does not change who is picked.
+  function showCategory(catId) {
+    var cat = categories.filter(function (c) { return c.id === catId; })[0] || categories[0];
+    shownCat = cat.id;
+    Array.prototype.forEach.call(document.querySelectorAll('.cat-tabs button'), function (tab) {
+      tab.setAttribute('aria-selected', String(tab.getAttribute('data-cat') === cat.id));
+    });
+    el('cat-blurb').textContent = cat.title + ': ' + cat.blurb;
     var list = el('scenario-list');
     list.textContent = '';
-    scenarios.forEach(function (s) {
-      var card = document.createElement('label');
-      card.className = 'scenario';
-      card.setAttribute('data-id', s.id);
-      var input = document.createElement('input');
-      input.type = 'radio'; input.name = 'scenario'; input.value = s.id;
-      input.addEventListener('change', function () { choose(s.id); });
-      var top = document.createElement('span'); top.className = 'sc-top';
-      var name = document.createElement('span'); name.className = 'sc-name'; name.textContent = s.name;
-      top.appendChild(name);
-      if (s.id === data.suggested) {
-        var badge = document.createElement('span'); badge.className = 'sc-badge'; badge.textContent = 'Up next';
-        top.appendChild(badge);
-      }
-      var title = document.createElement('span'); title.className = 'sc-title'; title.textContent = s.title;
-      var pitch = document.createElement('span'); pitch.className = 'sc-pitch'; pitch.textContent = s.pitch;
-      var meta = document.createElement('span'); meta.className = 'sc-meta';
-      var rec = record(s);
-      meta.textContent = rec.text;
-      if (rec.won) meta.classList.add('won');
-      [input, top, title, pitch, meta].forEach(function (part) { card.appendChild(part); });
-      list.appendChild(card);
+    cat.personas.forEach(function (s) { list.appendChild(personaCard(s)); });
+    if (chosen) choose(chosen);
+  }
+
+  function renderScenarios(data) {
+    categories = data.categories;
+    suggested = data.suggested;
+    scenarios = [];
+    categories.forEach(function (c) { scenarios = scenarios.concat(c.personas); });
+    var tabs = el('cat-tabs');
+    tabs.textContent = '';
+    categories.forEach(function (c) {
+      var tab = document.createElement('button');
+      tab.type = 'button';
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('data-cat', c.id);
+      tab.textContent = c.id.charAt(0).toUpperCase() + c.id.slice(1);  // Purchase, Rent, Salary
+      tab.title = c.title;
+      tab.addEventListener('click', function () { showCategory(c.id); });
+      tabs.appendChild(tab);
     });
     el('scenarios').hidden = false;
     var saved = null;
     try { saved = localStorage.getItem('haggle-scenario'); } catch (e) {}
     var known = function (id) { return scenarios.some(function (s) { return s.id === id; }); };
-    choose(known(chosen) ? chosen : known(saved) ? saved : data.suggested);
+    chosen = known(chosen) ? chosen : known(saved) ? saved : data.suggested;
+    // Stay on the tab the visitor is looking at; otherwise open the pick's tab.
+    showCategory(shownCat || categoryOf(chosen).id);
   }
 
   function loadScenarios() {

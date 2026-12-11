@@ -405,3 +405,40 @@ def test_a_number_said_twice_in_one_turn_is_still_checked_with_the_caller():
     assert n.caller_offer(120000)["decision"] == "confirm"  # same turn: not a repeat
     n.begin_turn()
     assert n.caller_offer(120000)["decision"] != "confirm"  # said again: counts
+
+
+# ------------------------------------------------------------ the whole cast
+import pytest  # noqa: E402
+
+from app.opponents import ALL_PERSONAS, CATEGORIES, LADDER  # noqa: E402
+
+
+@pytest.mark.parametrize("opp", ALL_PERSONAS, ids=lambda o: o.id)
+def test_every_persona_is_playable(opp):
+    """Sane numbers, a voice, a group, and a deal at the best floor is reachable."""
+    assert opp.category in {c[0] for c in CATEGORIES} and opp.pitch
+    assert opp.voice or opp.id == "merchant"  # Silas keeps the provider default voice
+    s = opp.sign
+    # Opening figure, limit, best floor and gauge end run one way.
+    assert s * opp.open_price > s * opp.reserve_price > s * opp.best_floor > s * opp.gauge_end
+    assert opp.sane_min < min(opp.best_floor, opp.open_price) and opp.sane_max > max(opp.open_price, opp.gauge_end)
+    for text in (opp.epilogue_deal, opp.epilogue_no_deal):
+        text.format(final=1, floor=2, missed=3, missed_line="x")
+    # Every trade is offered, then the caller names the best floor and says yes.
+    n = Negotiation(opp)
+    for interest in opp.interests:
+        n.note_move("asked_open_question")
+        n.note_move("offered_trade", interest.id)
+    for _ in range(12):
+        if not n.is_open:
+            break
+        n.note_move("gave_reason")
+        n.caller_offer(opp.best_floor)
+        if n.pending_deal is not None:
+            n.answer_deal(True)
+    assert n.status == "deal" and n.final == opp.best_floor
+
+
+def test_phone_ladder_keeps_one_headliner_per_group():
+    assert [o.id for o in LADDER] == ["merchant", "landlord", "manager"]
+    assert [o.category for o in LADDER] == [c[0] for c in CATEGORIES]

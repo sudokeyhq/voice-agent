@@ -385,19 +385,34 @@ def test_third_caller_level_is_the_hiring_manager(client):
 
 
 # ------------------------------------------------------------ choosing a scenario
-def test_scenarios_list_all_three_with_this_browsers_record(client):
+def test_scenarios_are_grouped_with_this_browsers_record(client):
     visitor = "abc123abc123abce"
     data = client.get("/scenarios").json()
-    assert [s["id"] for s in data["scenarios"]] == ["merchant", "landlord", "manager"]
-    assert data["suggested"] == "merchant" and all(s["pitch"] for s in data["scenarios"])
+    assert [c["id"] for c in data["categories"]] == ["purchase", "rent", "salary"]
+    ids = [[p["id"] for p in c["personas"]] for c in data["categories"]]
+    assert ids == [
+        ["merchant", "car_dealer", "bike_seller"],
+        ["landlord", "property_manager", "room_host"],
+        ["manager", "startup_founder", "hr_director"],
+    ]
+    personas = [p for c in data["categories"] for p in c["personas"]]
+    assert data["suggested"] == "merchant" and all(p["pitch"] for p in personas)
     play_call(client, ["I can pay cash. 60", "60", "70", "okay deal", "yes"], sid="CAsc1", caller=f"client:web-{visitor}")
     data = client.get(f"/scenarios?visitor={visitor}").json()
-    silas = data["scenarios"][0]
+    silas = data["categories"][0]["personas"][0]
     assert silas["attempts"] == 1 and silas["best"] is not None
     if silas["beaten"]:
         assert data["suggested"] == "landlord"
     # A malformed visitor id is ignored, not looked up.
     assert client.get("/scenarios?visitor=../x").json()["suggested"] == "merchant"
+
+
+def test_a_new_persona_answers_in_its_own_voice(client):
+    form = {"From": "client:web-abc123abc123abcd", "To": "", "CallSid": "CAray", "opponent": "car_dealer"}
+    xml = client.post("/twiml", data=form).text
+    assert params_from(xml)["opponent"] == "car_dealer"
+    assert "Ray's Autos" in xml and 'voice="1SM7GgM6IMuvQlz2BwM3"' in xml
+    assert "Civic" in xml  # its own speech-recognition hints
 
 
 def test_a_browser_call_gets_the_scenario_picked_on_the_page(client):

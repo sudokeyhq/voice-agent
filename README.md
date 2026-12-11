@@ -21,15 +21,26 @@ Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
 
 ## The cast
 
+On the phone, the line walks you up a ladder of three headline characters:
+
 | Level | Opponent | The negotiation | The mistake it trains against |
 |---|---|---|---|
 | 1 | **Silas**, a market trader | A brass compass, opening at 120 dollars | Accepting the first price |
 | 2 | **Mr. Russo**, a New York landlord | Rent going from 1,500 to 1,800 a month | Folding to age, volume and "that's the market" |
 | 3 | **Anika**, a hiring manager | A job offer at 95,000 dollars a year | Apologising for your own number |
 
-Each has a hidden limit and two things they want besides money. The first
-two want a high number and the caller a low one; with Anika it is the other
-way round, and the same engine handles both.
+In the browser you pick who answers. There are three kinds of negotiation,
+each with three people, each in their own voice:
+
+| Product purchase | Rent agreement | Salary negotiation |
+|---|---|---|
+| **Silas**, market trader: a brass compass at 120 | **Mr. Russo**, old-school landlord: renewal at 1,800 | **Anika**, friendly hiring manager: 95,000 |
+| **Ray**, used-car dealer: a 2016 Civic at 9,500 | **Grant**, polished British property manager: a new lease at 2,400 | **Rohan**, startup founder who pitches passion: 70,000 |
+| **Jess**, moving away on Saturday: a road bike at 650 | **Maya**, homeowner with a spare room and a cat: 1,100 | **Diane**, by-the-book HR director: 78,000 |
+
+Each has a hidden limit and two things they want besides money. Sellers and
+landlords want a high number and the caller a low one; with employers it is
+the other way round, and the same engine handles both.
 
 ## The idea: the model plays the character, the server owns the truth
 
@@ -177,7 +188,7 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
 pytest
 ```
 
-84 tests: the engine's guarantees, a full call over a real WebSocket using the
+100 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
@@ -209,8 +220,10 @@ against fake clients.
 
 ## Adding an opponent
 
-Add an `Opponent` to `app/opponents.py` with a level, prices, interests and
-lines. The engine, memory and scorecard pick it up without other changes.
+Add an `Opponent` to `app/opponents.py` with a category, prices, interests,
+lines and a voice, and list it in `ALL_PERSONAS`. The engine, memory,
+scorecard and browser page pick it up without other changes;
+`test_every_persona_is_playable` checks its numbers hang together.
 
 ## Licence
 

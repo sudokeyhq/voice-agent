@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, live
 from .memory import Memory, choose_opponent, greeting_for
-from .opponents import LADDER, OPPONENTS
+from .opponents import ALL_PERSONAS, CATEGORIES, LADDER, OPPONENTS
 from .session import CallSession, call_token
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -161,24 +161,33 @@ async def token(request: Request) -> JSONResponse:
 
 @app.get("/scenarios")
 async def scenarios(visitor: str = "") -> JSONResponse:
-    """The characters the page can call, with this browser's record against each."""
+    """The people the page can call, grouped by scenario, with this browser's record."""
     known = bool(_VISITOR_ID.match(visitor))
     history = memory.history(f"client:web-{visitor}") if known else None
     suggested = choose_opponent(history).id if history else LADDER[0].id
+
+    def card(o):
+        return {
+            "id": o.id,
+            "name": o.name,
+            "title": o.title,
+            "pitch": o.pitch,
+            "lesson": o.lesson,
+            "attempts": history.attempts.get(o.id, 0) if history else 0,
+            "best": history.best.get(o.id) if history else None,
+            "beaten": history.beaten(o.id) if history else False,
+        }
+
     return JSONResponse({
         "suggested": suggested,
-        "scenarios": [
+        "categories": [
             {
-                "id": o.id,
-                "name": o.name,
-                "title": o.title,
-                "pitch": o.pitch,
-                "lesson": o.lesson,
-                "attempts": history.attempts.get(o.id, 0) if history else 0,
-                "best": history.best.get(o.id) if history else None,
-                "beaten": history.beaten(o.id) if history else False,
+                "id": cid,
+                "title": title,
+                "blurb": blurb,
+                "personas": [card(o) for o in ALL_PERSONAS if o.category == cid],
             }
-            for o in LADDER
+            for cid, title, blurb in CATEGORIES
         ],
     })
 
