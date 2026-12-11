@@ -14,4 +14,4 @@ resources:
 images:
 - name: voice-agent
   newName: ghcr.io/sudokeyhq/voice-agent/voice-agent
-  newTag: latest
+  newTag: 526af59
