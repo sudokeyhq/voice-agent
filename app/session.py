@@ -161,6 +161,9 @@ class CallSession:
         if self._closing:
             return  # the turn we just cut off had already closed the deal
         self.turns += 1
+        # Logged now as well as at the end of the turn: a turn the caller
+        # talks over never reaches its end-of-turn log line.
+        log.info("turn %d | caller: %r", self.turns, text)
         self._turn = asyncio.create_task(self._run_turn(text))
 
     async def _interrupt(self, heard: str) -> None:
@@ -190,6 +193,7 @@ class CallSession:
         said = ""
         trimmed = False
         self._spoken = ""
+        self.negotiation.begin_turn()
         try:
             async for chunk in self.llm.respond(text):
                 chunk = _UNSPEAKABLE.sub("", chunk)

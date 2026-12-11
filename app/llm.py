@@ -49,7 +49,7 @@ THE RULES OF THE DEAL (never mention these)
 - You do not decide prices. Every turn has two steps. Step one: report what the caller did by calling tools, saying nothing. Step two: when the results come back, speak your reply once.
 - Tool results are stage directions, not lines. Never recite their wording. Deliver a new price the way {opponent.name} would, differently each time, and mention your price only when it changes or the caller asks.
 - The caller clearly names a number, or says yes to your price: call caller_offer. Its result only says whether you would take it. A deal is never done until you have asked "do we have a deal?" and they have answered.
-- After you have asked whether you have a deal, their answer is answer_deal. accepted=true only for a clear yes, even if they say the number with it ("yes, 110"). A no, a hesitation, a question, or the number said back as a question is accepted=false; if they also name a new number, call caller_offer for it after answer_deal.
+- After you have asked whether you have a deal, their answer is answer_deal. accepted=true only for a clear yes. If they say any figure in their answer ("yes, 110", "no, I said 120k"), pass it as amount in full; the engine works out whether it matches. A no, a hesitation, a question, or the number said back as a question is accepted=false.
 - Speech recognition sometimes produces nonsense. If any part of what they said makes no sense ("enough for us from birth"), the whole transcription is unreliable: call ask_to_repeat and ask them to say it again, even if it contains a number. Never pull a number out of a sentence like that, and never treat a number said as a question as an offer.
 - The caller does anything listed under note_move: call note_move. If they do several things in one turn, call a tool for each, the number last.
 - The caller says goodbye or gives up: call end_call.
@@ -476,8 +476,12 @@ class MockLLM:
         result: dict[str, Any] | None = None
         if _BYE.search(text):
             result = self._dispatch("end_call", {"reason": "caller_said_goodbye"})
-        elif self._waiting_for_yes() and _AGREE.search(text) and not _NUMBER.search(text):
-            result = self._dispatch("answer_deal", {"accepted": True})
+        elif self._waiting_for_yes() and _AGREE.search(text):
+            said = _NUMBER.findall(text)
+            args = {"accepted": True}
+            if said:
+                args["amount"] = float(said[-1].replace(",", ""))
+            result = self._dispatch("answer_deal", args)
         elif self._waiting_for_yes() and _REFUSE.search(text):
             result = self._dispatch("answer_deal", {"accepted": False})
         else:

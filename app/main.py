@@ -118,7 +118,9 @@ def _allow_another_call(address: str) -> bool:
 
 @app.get("/")
 async def page() -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+    # Always revalidate: a tab holding an older copy of the page renders the
+    # live view wrongly once the server's data changes shape.
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/web-config")

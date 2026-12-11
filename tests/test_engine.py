@@ -365,3 +365,43 @@ def test_instructions_use_the_right_words_for_each_direction():
     assert "never go lower" in seller.caller_offer(40)["instruction"]
     assert "never go higher" in employer.caller_offer(130000)["instruction"]
     assert employer.state_line().startswith("[state: your offer ")
+
+
+def test_a_yes_with_a_different_figure_is_a_new_number_not_a_yes():
+    """Seen on a live call: "120k" was misheard as 100000, Anika proposed
+    100000, and the caller's correction was taken as a yes."""
+    from app.opponents import MANAGER
+
+    n = Negotiation(MANAGER)
+    assert n.caller_offer(100000)["decision"] == "confirm_deal"
+    result = n.dispatch("answer_deal", {"accepted": True, "amount": 120000})
+    assert n.final is None and n.is_open and n.pending_deal is None
+    # Asking for more than their last number is checked once with them...
+    assert result["decision"] == "confirm" and "120000" in result["instruction"]
+    # ...and counts when they say it again.
+    assert n.caller_offer(120000)["decision"] != "confirm" and n.caller_last == 120000
+    # The matching figure with a yes still closes it.
+    m = Negotiation(MANAGER)
+    m.caller_offer(100000)
+    assert m.dispatch("answer_deal", {"accepted": True, "amount": 100000})["decision"] == "deal"
+
+
+def test_a_no_with_a_figure_haggles_on_from_that_figure():
+    n = Negotiation(MERCHANT)
+    n.caller_offer(110)  # proposed at 110
+    n.dispatch("answer_deal", {"accepted": False, "amount": 100})
+    assert n.pending_deal is None and n.is_open
+    assert n.events[-1]["kind"] in ("caller_offer", "confirm_number")
+
+
+def test_a_number_said_twice_in_one_turn_is_still_checked_with_the_caller():
+    from app.opponents import MANAGER
+
+    n = Negotiation(MANAGER)
+    n.begin_turn()
+    n.caller_offer(100000)
+    n.begin_turn()
+    assert n.caller_offer(120000)["decision"] == "confirm"  # backwards: check it
+    assert n.caller_offer(120000)["decision"] == "confirm"  # same turn: not a repeat
+    n.begin_turn()
+    assert n.caller_offer(120000)["decision"] != "confirm"  # said again: counts

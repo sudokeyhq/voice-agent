@@ -311,7 +311,8 @@ MANAGER = Opponent(
     hints=(
         "salary, offer, Brightloop, Anika, senior engineer, thousand, ninety-five thousand, "
         "one hundred thousand, one hundred and ten thousand, one hundred and twenty thousand, "
-        "one twenty, start date, two weeks, sign this week"
+        "hundred and twenty thousand, one twenty, one twenty k, 120k, one ten k, 110k, "
+        "one fifteen, one twenty five, one thirty, k, start date, two weeks, sign this week"
     ),
     start_mood=70,
     sane_min=40000,

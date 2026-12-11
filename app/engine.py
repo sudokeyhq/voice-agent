@@ -65,6 +65,12 @@ class Negotiation:
         self._reason_bonus = False
         self._moved_since_caller_offer = True
         self._unconfirmed: int | None = None
+        # Caller turns, counted when the call session says one has begun. A
+        # number is only confirmed by the caller saying it in a later turn:
+        # seen with the real model, it sent the same number twice in one turn,
+        # which passed the check without the caller repeating anything.
+        self._turn = 0
+        self._unconfirmed_turn = 0
         # A price both sides seem to agree on, waiting for the caller's clear
         # yes. Nothing is agreed until then: speech recognition can turn
         # "a hundred and ten?" into "A $110." and the model can take it as yes.
@@ -134,8 +140,9 @@ class Negotiation:
             "price": price,
             "instruction": (
                 f"You would accept {price} {self.opp.unit}, but nothing is agreed "
-                "until they say yes. In character, say the figure back and ask "
-                "plainly whether you have a deal. Do not say it is done."
+                "until they say yes. Speech recognition may have misheard their "
+                "number, so in character say the figure back in full and clearly, "
+                "and ask plainly whether you have a deal. Do not say it is done."
             ),
         }
 
@@ -229,8 +236,10 @@ class Negotiation:
             self.opp.sane_max and amount > self.opp.sane_max
         )
         backwards = self.caller_last is not None and s * amount < s * self.caller_last
-        if (out_of_range or backwards) and self._unconfirmed != amount:
+        same_turn = self._turn > 0 and self._unconfirmed_turn == self._turn
+        if (out_of_range or backwards) and (self._unconfirmed != amount or same_turn):
             self._unconfirmed = amount
+            self._unconfirmed_turn = self._turn
             self._log("confirm_number", amount=amount)
             return {
                 "decision": "confirm",
@@ -298,6 +307,10 @@ class Negotiation:
             )
         self._concede_to(s * nxt)
         return self._counter("Their number is too far from yours to accept.")
+
+    def begin_turn(self) -> None:
+        """The caller has spoken again (called by the session, once a turn)."""
+        self._turn += 1
 
     def _reread(self, amount: float) -> float:
         """Scale back up a price that speech recognition shrank.
@@ -415,14 +428,29 @@ class Negotiation:
             return self._walk_out()
         return self._hold("They were rude. Turn colder.")
 
-    def answer_deal(self, accepted: bool) -> dict[str, Any]:
-        """The caller answered "do we have a deal?"."""
+    def answer_deal(self, accepted: bool, amount: float | None = None) -> dict[str, Any]:
+        """The caller answered "do we have a deal?".
+
+        `amount` is any figure they said with their answer. Seen on a live
+        call: 120k was misheard as 100000, the character proposed 100000, and
+        the caller's reply was taken as a yes. A yes with a different figure
+        is not a yes to this deal: it is a new number.
+        """
         if not self.is_open:
             return self._closed()
         if self.pending_deal is None:
+            if amount is not None:
+                return self.caller_offer(amount)
             return self._hold(
                 "No deal is waiting for an answer. Respond to what they said."
             )
+        if amount is not None:
+            try:
+                said = int(round(self._reread(float(amount))))
+            except (TypeError, ValueError):
+                said = None
+            if said is not None and said != self.pending_deal:
+                return self.caller_offer(said)  # declines the proposal, then haggles
         if accepted:
             return self._deal(self.pending_deal)
         # Not a yes. The offer stays on the table, so a yes later still
@@ -484,7 +512,7 @@ class Negotiation:
                     "decision": "error",
                     "instruction": "answer_deal needs accepted set to true or false.",
                 }
-            result = self.answer_deal(accepted)
+            result = self.answer_deal(accepted, args.get("amount"))
         elif name == "ask_to_repeat":
             result = self.ask_to_repeat()
         elif name == "end_call":
@@ -630,11 +658,18 @@ class Negotiation:
                     "Call only right after you asked whether you have a deal. "
                     "accepted=true only for a clear yes ('yes', 'deal', 'done', "
                     "'agreed'). A no, a hesitation, a question, or repeating the "
-                    "number back as a question is accepted=false."
+                    "number back as a question is accepted=false. If they said "
+                    "any figure in their answer, pass it as amount, in full."
                 ),
                 "parameters": {
                     "type": "object",
-                    "properties": {"accepted": {"type": "boolean"}},
+                    "properties": {
+                        "accepted": {"type": "boolean"},
+                        "amount": {
+                            "type": "number",
+                            "description": f"Any figure they said in their answer, in {self.opp.unit}. Leave it out if they said none.",
+                        },
+                    },
                     "required": ["accepted"],
                 },
             },

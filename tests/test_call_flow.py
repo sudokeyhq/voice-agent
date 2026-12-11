@@ -139,6 +139,7 @@ def test_turn_taking_settings_reach_the_twiml_only_when_set(client, monkeypatch)
 def test_page_and_sdk_are_served(client):
     page = client.get("/")
     assert page.status_code == 200 and "The Haggle Line" in page.text
+    assert page.headers["cache-control"] == "no-cache"  # never a stale live view
     script = re.search(r'<script src="([^"]+)"', page.text).group(1)
     assert client.get(script).status_code == 200
     assert client.get("/health").json()["ok"] is True
