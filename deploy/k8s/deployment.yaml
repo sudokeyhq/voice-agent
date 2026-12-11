@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voice-agent
+  labels: {app: voice-agent}
+spec:
+  # Exactly one copy: calls, the live view and the SQLite file all live in
+  # this one process. Recreate (not rolling) so two never share the database.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: voice-agent}
+  template:
+    metadata:
+      labels: {app: voice-agent}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: voice-agent
+          image: voice-agent # rewritten by kustomization.yaml
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - secretRef: {name: voice-agent-env}
+          # These win over the same names in the Secret.
+          env:
+            - {name: PUBLIC_HOST, value: voice-agent.product.sudokey.in}
+            - {name: DB_PATH, value: /data/haggle.db}
+            # A public server must only accept webhooks Twilio signed.
+            - {name: VALIDATE_TWILIO_SIGNATURE, value: "true"}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 25m, memory: 96Mi}
+            limits: {memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: voice-agent-data}

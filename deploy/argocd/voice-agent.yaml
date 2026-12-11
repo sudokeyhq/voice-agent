@@ -1,0 +1,33 @@
+# Argo CD Application for The Haggle Line. Add it to sudokeyhq/workflow's
+# deploy/argocd/apps/ so the root app manages it, or apply it once by hand on
+# the VM:  kubectl apply -f deploy/argocd/voice-agent.yaml
+# Argo CD reads this repo through the sudokeyhq GitHub App, so the App's
+# installation must include the voice-agent repository.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: voice-agent
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/sudokeyhq/voice-agent.git
+    targetRevision: main
+    path: deploy/k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: voice-agent
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

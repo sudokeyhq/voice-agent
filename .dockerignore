@@ -1,0 +1,10 @@
+# Secrets and local data never go into the image.
+.env
+*.db
+.git
+.venv
+.pytest_cache
+__pycache__
+tests
+docs
+deploy

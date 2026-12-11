@@ -1,0 +1,38 @@
+# Traefik (bundled with k3s), TLS from Let's Encrypt via the cluster's
+# "letsencrypt" ClusterIssuer (deployed by sudokeyhq/workflow's platform app).
+# Twilio needs https for /twiml and wss for /ws; Traefik passes WebSockets
+# and Server-Sent Events (/live) through as they are.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: voice-agent
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.middlewares: voice-agent-redirect-https@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - voice-agent.product.sudokey.in
+      secretName: voice-agent-tls
+  rules:
+    - host: voice-agent.product.sudokey.in
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: voice-agent
+                port:
+                  name: http
+---
+# http:// -> https:// (no-op for requests that are already HTTPS)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-https
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true

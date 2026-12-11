@@ -133,7 +133,13 @@ The page is public, so it is guarded: tokens last ten minutes, each visitor
 address is limited to `WEB_CALLS_PER_HOUR`, and setting `WEB_ACCESS_CODE`
 makes the page ask for a code first.
 
-### 4. Scorecard texts
+### 4. On a server
+
+Pushes to `main` are tested, built into an image on ghcr.io and rolled out by
+Argo CD to k3s at https://voice-agent.product.sudokey.in, the same way as
+sudokeyhq/workflow. See [deploy/README.md](deploy/README.md).
+
+### 5. Scorecard texts
 
 Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `SMS_ENABLED=true`. The text
 is sent from the number that was called. Until then the scorecard is printed
