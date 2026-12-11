@@ -186,3 +186,90 @@ def test_setup_script_accepts_a_pasted_url():
     assert clean_host("abc.ngrok-free.dev/") == "abc.ngrok-free.dev"
     assert clean_host("https://abc.ngrok-free.dev/twiml") == "abc.ngrok-free.dev"
     assert clean_host("localhost") == ""
+
+
+# ------------------------------------------------- the reverse direction: salary
+from app.opponents import MANAGER  # noqa: E402
+
+
+def test_manager_sheet_is_coherent():
+    assert MANAGER.open_price < MANAGER.reserve_price < MANAGER.best_floor == 122000
+
+
+def test_salary_never_goes_above_her_limit_however_long_the_caller_pushes():
+    n = Negotiation(MANAGER)
+    for _ in range(30):
+        if not n.is_open:
+            break
+        n.note_move("gave_reason")
+        n.caller_offer(135000)
+        assert n.standing <= MANAGER.reserve_price
+    assert n.is_open and 95000 < n.standing <= 110000
+
+
+def test_salary_offers_rise_in_shrinking_steps():
+    n = Negotiation(MANAGER)
+    offers = [n.standing]
+    for _ in range(4):
+        n.note_move("gave_reason")
+        n.caller_offer(130000)
+        offers.append(n.standing)
+    rises = [b - a for a, b in zip(offers, offers[1:])]
+    assert all(r > 0 for r in rises) and rises == sorted(rises, reverse=True)
+    assert all(o % 1000 == 0 for o in offers)
+
+
+def test_a_timid_salary_ask_is_accepted_on_the_spot():
+    n = Negotiation(MANAGER)
+    assert n.caller_offer(98000)["decision"] == "deal" and n.final == 98000
+    assert "122000" in n.epilogue()
+    assert n.scorecard().deal_pct == round(100 * 3000 / 27000)
+
+
+def test_accepting_her_opening_offer_scores_nothing_on_the_deal():
+    n = Negotiation(MANAGER)
+    assert n.caller_offer(95000)["decision"] == "deal"
+    assert n.scorecard().deal_pct == 0
+
+
+def test_hedging_costs_salary_too():
+    plain, hedged = Negotiation(MANAGER), Negotiation(MANAGER)
+    plain.caller_offer(125000)
+    hedged.note_move("hedged_or_apologised", quote="sorry to ask but")
+    hedged.caller_offer(125000)
+    assert hedged.standing < plain.standing
+
+
+def test_salary_trades_raise_her_limit_and_a_perfect_run_reaches_it():
+    n = Negotiation(MANAGER)
+    n.note_move("asked_open_question")
+    assert n.note_move("offered_trade", "start_soon")["decision"] == "counter"
+    assert n.limit == 116000
+    n.note_move("asked_open_question")
+    n.note_move("offered_trade", "quick_yes")
+    assert n.limit == 122000
+    for _ in range(12):
+        if not n.is_open:
+            break
+        n.note_move("gave_reason")
+        n.caller_offer(122000)
+    assert n.status == "deal" and n.final == 122000
+    card = n.scorecard()
+    assert card.deal_pct == 100 and card.total >= 85
+    assert "everything I had" in n.epilogue()
+
+
+def test_salary_numbers_that_do_not_fit_are_checked():
+    n = Negotiation(MANAGER)
+    assert n.caller_offer(120)["decision"] == "confirm"  # "one twenty" heard as 120
+    n.caller_offer(120000)
+    # Asking for more than they just asked for is moving backwards.
+    assert n.caller_offer(125000)["decision"] == "confirm"
+    assert n.caller_last == 120000
+
+
+def test_instructions_use_the_right_words_for_each_direction():
+    seller, employer = Negotiation(MERCHANT), Negotiation(MANAGER)
+    assert "never go lower" in seller.caller_offer(40)["instruction"]
+    assert "never go higher" in employer.caller_offer(130000)["instruction"]
+    assert employer.state_line().startswith("[state: your offer ")

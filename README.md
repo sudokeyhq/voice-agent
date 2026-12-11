@@ -1,7 +1,8 @@
 # The Haggle Line
 
 Call a number and haggle with a sly AI merchant. Call back to face tougher
-opponents, like your landlord. Every call ends with a scorecard by text.
+opponents: your landlord, then a hiring manager. Every call ends with a
+scorecard by text.
 
 Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
 **Twilio Conversation Relay**, Python and Claude (Google Gemini is also supported).
@@ -17,6 +18,18 @@ Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
 4. A text arrives with your scorecard.
 5. You call back. The line remembers you. Beat Silas and **Mr. Russo the
    landlord** picks up instead, raising your rent.
+
+## The cast
+
+| Level | Opponent | The negotiation | The mistake it trains against |
+|---|---|---|---|
+| 1 | **Silas**, a market trader | A brass compass, opening at 120 dollars | Accepting the first price |
+| 2 | **Mr. Russo**, a New York landlord | Rent going from 1,500 to 1,800 a month | Folding to age, volume and "that's the market" |
+| 3 | **Anika**, a hiring manager | A job offer at 95,000 dollars a year | Apologising for your own number |
+
+Each has a hidden limit and two things they want besides money. The first
+two want a high number and the caller a low one; with Anika it is the other
+way round, and the same engine handles both.
 
 ## The idea: the model plays the character, the server owns the truth
 
@@ -69,7 +82,7 @@ cp .env.example .env
 ```bash
 LLM_PROVIDER=mock python -m scripts.text_chat --fresh     # no API key at all
 python -m scripts.text_chat --fresh                       # Claude; needs ANTHROPIC_API_KEY in .env
-python -m scripts.text_chat landlord --fresh              # pick the opponent
+python -m scripts.text_chat manager --fresh               # pick the opponent: merchant, landlord, manager
 ```
 
 This drives the same code as the phone line. Tune the characters here before
@@ -88,8 +101,8 @@ python -m app.main         # terminal 2
 In the Twilio Console, open your number and set **A call comes in** to
 `https://YOUR-NGROK-HOST/twiml` (HTTP POST). Then call the number.
 
-To hear one character every time while testing, use
-`https://YOUR-NGROK-HOST/twiml?opponent=landlord`.
+To hear one character every time while testing, set `FORCE_OPPONENT` in
+`.env` to `merchant`, `landlord` or `manager`.
 
 ### 3. In the browser
 
@@ -148,7 +161,7 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
 pytest
 ```
 
-51 tests: the engine's guarantees, a full call over a real WebSocket using the
+62 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 

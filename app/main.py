@@ -35,7 +35,11 @@ log = logging.getLogger("haggle")
 app = FastAPI(title="The Haggle Line")
 memory = Memory()
 
-VOICES = {"merchant": config.VOICE_MERCHANT, "landlord": config.VOICE_LANDLORD}
+VOICES = {
+    "merchant": config.VOICE_MERCHANT,
+    "landlord": config.VOICE_LANDLORD,
+    "manager": config.VOICE_MANAGER,
+}
 
 
 def _host(request: Request) -> str:

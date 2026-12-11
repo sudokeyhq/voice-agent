@@ -49,13 +49,27 @@ class Opponent:
     hints: str = ""
     start_mood: int = 60
     sane_min: int = 0  # a caller number below this was probably misheard
+    sane_max: int = 0  # likewise above this; 0 means no upper check
+    # "sell": the opponent wants a high number and the caller a low one.
+    # "buy": the reverse, as with an employer offering a salary.
+    direction: str = "sell"
+    noun: str = "price"  # what the number is called: price, rent, offer
+    # How far past the limit a caller's number must be to count as an insult,
+    # as a multiple of the gap between opening figure and limit.
+    insult_margin: float = 0.75
+    number_note: str = ""  # how speech recognition tends to garble this scenario's numbers
     pressure_style: str = ""
     lesson: str = ""  # which real-life mistake this opponent trains against
 
     @property
+    def sign(self) -> int:
+        """+1 when the opponent wants a high number (a seller), -1 when low (an employer)."""
+        return 1 if self.direction == "sell" else -1
+
+    @property
     def best_floor(self) -> int:
-        """Lowest price a perfect negotiator could reach."""
-        return self.reserve_price - sum(i.value for i in self.interests)
+        """The best figure a perfect negotiator could reach: the limit after every trade."""
+        return self.reserve_price - self.sign * sum(i.value for i in self.interests)
 
     def interest(self, interest_id: str) -> Interest | None:
         return next((i for i in self.interests if i.id == interest_id), None)
@@ -126,6 +140,7 @@ MERCHANT = Opponent(
     ),
     hints="compass, Silas, dollars, cash, deal, final sale, no returns, forty, fifty, sixty, seventy, eighty, ninety, a hundred",
     sane_min=5,
+    sane_max=1000,
     lesson="Anchoring low and making the other side justify their price.",
 )
 
@@ -203,6 +218,9 @@ LANDLORD = Opponent(
         "seventeen hundred, seventeen fifty, eighteen hundred"
     ),
     sane_min=1000,
+    sane_max=5000,
+    noun="rent",
+    number_note='"$16.50", "650" or "sixteen fifty" all mean 1650.',
     start_mood=50,
     pressure_style=(
         "Use pressure a calm caller can withstand: talk as if it is decided, "
@@ -214,5 +232,98 @@ LANDLORD = Opponent(
     lesson="Holding your position against age, volume and 'that's the market'.",
 )
 
-OPPONENTS: dict[str, Opponent] = {o.id: o for o in (MERCHANT, LANDLORD)}
+MANAGER = Opponent(
+    id="manager",
+    name="Anika",
+    title="the hiring manager",
+    level=3,
+    subject="the base salary for a senior software engineer job the caller has just been offered at Brightloop",
+    unit="dollars a year",
+    open_price=95000,
+    reserve_price=110000,
+    round_to=1000,
+    interests=(
+        Interest(
+            id="start_soon",
+            label="She needed someone to start fast",
+            slip="Honestly, the team has been a person short for three months and the launch is in six weeks.",
+            trade="committing to start within two weeks",
+            regret="if you had offered to start within two weeks",
+            value=6000,
+        ),
+        Interest(
+            id="quick_yes",
+            label="She had to close the role this week",
+            slip="Between us, I have to close this role by Friday or the headcount goes back to finance.",
+            trade="committing to sign this week if the number is right",
+            regret="if you had promised to sign this week",
+            value=6000,
+        ),
+    ),
+    persona=(
+        "You are Anika, talent lead at a software company called Brightloop. "
+        "You are in your late twenties, quick, articulate and warm, and very "
+        "good at your job. You are phoning a candidate the team liked to "
+        "offer them a senior software engineer role. You are not the "
+        "caller's enemy and you are never rude; your skill is making a low "
+        "offer feel like good news. You like candidates who know their "
+        "worth and say so plainly."
+    ),
+    only_this=(
+        "The only thing being settled is base salary for this one role. You "
+        "cannot add a signing bonus, equity, extra leave, remote days or a "
+        "different title. If asked, say those are fixed by policy and return "
+        "to base salary."
+    ),
+    greeting_first=(
+        "Hi, it's Anika from Brightloop! Great news: the team loved you. We'd "
+        "like to offer you the senior engineer role at ninety-five thousand "
+        "dollars a year. Shall I send the paperwork?"
+    ),
+    greeting_return_no_deal=(
+        "Hi again, it's Anika from Brightloop. The senior engineer offer is "
+        "still open at ninety-five thousand a year. Are we ready to say yes?"
+    ),
+    greeting_rematch=(
+        "Hi, it's Anika from Brightloop again! Another senior role just "
+        "opened and I thought of you. It's ninety-five thousand a year. Can I "
+        "put you down?"
+    ),
+    epilogue_deal=(
+        "Wonderful, {final} dollars a year. I'll send the offer letter today. "
+        "Off the record? {missed_line} Welcome to Brightloop!"
+    ),
+    epilogue_no_deal=(
+        "No problem at all, I understand. Off the record, I could have gone "
+        "to {floor} for the right candidate. Take care!"
+    ),
+    # Chosen with Twilio's voice search. VOICE_MANAGER in .env overrides it.
+    voice="vClXJXA8GI2rtwhNsOja",
+    hints=(
+        "salary, offer, Brightloop, Anika, senior engineer, thousand, ninety-five thousand, "
+        "one hundred thousand, one hundred and ten thousand, one hundred and twenty thousand, "
+        "one twenty, start date, two weeks, sign this week"
+    ),
+    start_mood=70,
+    sane_min=40000,
+    sane_max=400000,
+    direction="buy",
+    noun="offer",
+    insult_margin=2.0,
+    number_note=(
+        'Salaries are whole dollars a year. "120", "one twenty" or "120k" '
+        "means 120000; always pass the full figure to the tool."
+    ),
+    pressure_style=(
+        "Your pressure is friendliness. Sound delighted, assume the answer is "
+        "yes, say this is the top of the band, mention how hard you pushed "
+        "for them. If the caller apologises or asks permission for their own "
+        "number, treat it as agreement and move to close. If they state a "
+        "number plainly and give a reason, respect it and give ground as the "
+        "tools allow."
+    ),
+    lesson="Stating your number plainly, without apologising for it.",
+)
+
+OPPONENTS: dict[str, Opponent] = {o.id: o for o in (MERCHANT, LANDLORD, MANAGER)}
 LADDER: list[Opponent] = sorted(OPPONENTS.values(), key=lambda o: o.level)

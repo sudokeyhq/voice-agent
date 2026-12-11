@@ -232,3 +232,18 @@ def test_a_rambling_model_is_cut_at_a_sentence_end_but_tools_still_run():
     spoken = asyncio.run(run())
     assert len(spoken.split()) <= session_module.MAX_SPOKEN_WORDS + 8
     assert spoken.rstrip().endswith(".") and ran == ["tool ran after the cut"]
+
+
+def test_third_caller_level_is_the_hiring_manager(client):
+    from app.engine import Negotiation
+    from app.opponents import LANDLORD, MERCHANT
+
+    for sid, opponent in (("CAm1", MERCHANT), ("CAm2", LANDLORD)):
+        won = Negotiation(opponent)
+        won.caller_offer(opponent.open_price)
+        main.memory.record(CALLER, sid, won.scorecard(), won.events)
+    xml = twiml(client, sid="CAm3")
+    assert params_from(xml)["opponent"] == "manager"
+    assert "Anika from Brightloop" in xml and 'voice="vClXJXA8GI2rtwhNsOja"' in xml
+    replies, _ = play_call(client, ["I can start in two weeks. 118000", "118000", "115000", "ok deal"], sid="CAm3")
+    assert main.memory.history(CALLER).rounds == 3
