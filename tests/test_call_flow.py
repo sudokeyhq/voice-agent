@@ -357,10 +357,27 @@ def test_time_limit_ends_a_call_even_after_the_round_closed(monkeypatch, no_spee
 
         call = CallSession(send, Memory(":memory:"), require_token=False)
         await call.handle({"type": "setup", "callSid": "CAt", "from": "+1555", "customParameters": {}})
-        call.negotiation.caller_offer(call.negotiation.standing)  # closed, no wrap-up yet
+        call.negotiation.caller_offer(call.negotiation.standing)
+        call.negotiation.answer_deal(True)  # closed, no wrap-up yet
         await asyncio.sleep(0.1)
         await asyncio.wait_for(call._ending, timeout=2)
         await call.close()
         return sent
 
     assert asyncio.run(run())[-1] == {"type": "end"}
+
+
+def test_third_caller_level_is_the_hiring_manager(client):
+    from app.engine import Negotiation
+    from app.opponents import LANDLORD, MERCHANT
+
+    for sid, opponent in (("CAm1", MERCHANT), ("CAm2", LANDLORD)):
+        won = Negotiation(opponent)
+        won.caller_offer(opponent.open_price)
+        won.answer_deal(True)
+        main.memory.record(CALLER, sid, won.scorecard(), won.events)
+    xml = twiml(client, sid="CAm3")
+    assert params_from(xml)["opponent"] == "manager"
+    assert "Anika from Brightloop" in xml and 'voice="vClXJXA8GI2rtwhNsOja"' in xml
+    replies, _ = play_call(client, ["I can start in two weeks. 118000", "118000", "115000", "ok deal"], sid="CAm3")
+    assert main.memory.history(CALLER).rounds == 3

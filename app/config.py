@@ -74,6 +74,7 @@ MAX_TURNS = int(os.getenv("MAX_TURNS", "40"))
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "ElevenLabs")
 VOICE_MERCHANT = os.getenv("VOICE_MERCHANT", "")
 VOICE_LANDLORD = os.getenv("VOICE_LANDLORD", "")
+VOICE_MANAGER = os.getenv("VOICE_MANAGER", "")
 
 # Turn-taking. Each is passed to <ConversationRelay> only when set, so the
 # Twilio defaults apply otherwise. Tune these on real calls.
@@ -92,5 +93,5 @@ RELAY_TUNING = {
     }.items()
 }
 
-# Force one opponent for every call while developing: "merchant" or "landlord".
+# Force one opponent for every call while developing: merchant, landlord or manager.
 FORCE_OPPONENT = os.getenv("FORCE_OPPONENT", "").strip().lower()

@@ -167,9 +167,10 @@ def moments(events: list[dict[str, Any]], opp: Opponent, price_before: int, pric
         elif kind == "ended":
             text = _ENDINGS.get(event.get("reason", ""), "The round is over")
             out.append({"kind": "end", "text": text.format(name=name)})
-    if price_now < price_before:
-        # Before the deal line, if there is one: the drop is what led to it.
-        drop = {"kind": "drop", "text": f"{name} drops to {price_now}"}
+    if opp.sign * price_now < opp.sign * price_before:
+        # Before the deal line, if there is one: the move is what led to it.
+        verb = "comes down to" if opp.sign > 0 else "goes up to"
+        drop = {"kind": "drop", "text": f"{name} {verb} {price_now}"}
         at = next((i for i, m in enumerate(out) if m["kind"] in ("deal", "end")), len(out))
         out.insert(at, drop)
     return out

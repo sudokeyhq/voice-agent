@@ -27,7 +27,7 @@ def test_moments_tell_the_story_of_a_turn():
     kinds = [m["kind"] for m in found]
     assert kinds == ["good", "found", "offer", "drop"]
     assert found[1]["text"] == "Hidden interest found: He needed cash today"
-    assert found[-1]["text"] == f"Silas drops to {n.standing}"
+    assert found[-1]["text"] == f"Silas comes down to {n.standing}"
 
 
 def test_a_late_subscriber_gets_the_story_so_far_then_updates():
@@ -81,3 +81,14 @@ def test_a_whole_call_streams_to_the_live_view(client):  # noqa: F811
 def test_live_view_rejects_bad_call_ids(client):  # noqa: F811
     assert client.get("/live?call=../etc").status_code == 404
     assert client.get("/live").status_code == 404
+
+
+def test_salary_gauge_and_moments_run_the_other_way():
+    from app.opponents import MANAGER
+
+    n = Negotiation(MANAGER)
+    snap = n.snapshot()
+    assert snap["direction"] == "buy" and snap["gauge_end"] > snap["open"]
+    n.caller_offer(130000)
+    found = live.moments(n.events, MANAGER, 95000, n.standing)
+    assert n.standing > 95000 and found[-1]["text"] == f"Anika goes up to {n.standing}"

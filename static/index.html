@@ -133,7 +133,7 @@
         <div class="value" id="interest-count"></div>
       </div>
     </div>
-    <div class="banner" id="banner" hidden><strong>Hidden interest found!</strong><span id="banner-text"></span></div>
+    <div class="banner" id="banner" hidden><strong id="banner-title">Hidden interest found!</strong><span id="banner-text"></span></div>
     <p class="result" id="result" hidden></p>
     <ul class="moments" id="moments"></ul>
   </section>
@@ -219,7 +219,8 @@
     return mood >= 70 ? '#5c7a3a' : mood >= 40 ? '#a9772b' : mood >= 15 ? '#c0702a' : '#9c3b2e';
   }
 
-  function showBanner(text) {
+  function showBanner(title, text) {
+    el('banner-title').textContent = title;
     el('banner-text').textContent = text;
     var banner = el('banner');
     banner.hidden = true;
@@ -236,18 +237,27 @@
       item.className = m.kind;
       item.textContent = m.text;
       list.insertBefore(item, list.firstChild);
-      if (m.kind === 'found') showBanner(m.text.replace(/^Hidden interest found: /, ''));
+      if (m.kind === 'found') {
+        var trade = /^Trade accepted: /.test(m.text);
+        showBanner(trade ? 'Trade accepted!' : 'Hidden interest found!',
+                   m.text.replace(/^(Hidden interest found|Trade accepted): /, ''));
+      }
     });
     while (list.children.length > 7) list.removeChild(list.lastChild);
   }
 
   function renderLive(state) {
-    var lo = Math.min(state.gauge_min, state.your_offer || state.gauge_min), hi = state.open;
+    // The gauge runs from the opening figure to the far end: leftwards for a
+    // seller, rightwards for an employer. It stretches to fit the caller's number.
+    var ends = [state.open, state.gauge_end];
+    if (state.your_offer != null) ends.push(state.your_offer);
+    if (state.reveal) ends.push(state.reveal.floor);
+    var lo = Math.min.apply(null, ends), hi = Math.max.apply(null, ends);
     el('live-who').textContent = state.opponent + ' ' + state.title;
     el('them-name').textContent = state.opponent.replace(/^Mr\. /, '');
     el('them-price').textContent = state.price;
-    el('scale-lo').textContent = lo;
-    el('scale-hi').textContent = hi + ' opening';
+    el('scale-lo').textContent = lo + (lo === state.open ? ' opening' : '');
+    el('scale-hi').textContent = hi + (hi === state.open ? ' opening' : '');
     var them = place(el('mark-them'), state.price, lo, hi);
     var you = them;
     if (state.your_offer != null) {
@@ -278,7 +288,7 @@
       // Only after the round does the page learn what was possible.
       el('mark-floor').hidden = false;
       el('floor-price').textContent = state.reveal.floor;
-      place(el('mark-floor'), state.reveal.floor, Math.min(lo, state.reveal.floor), hi);
+      place(el('mark-floor'), state.reveal.floor, lo, hi);
       var result = el('result');
       result.textContent = '';
       var score = document.createElement('b');

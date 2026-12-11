@@ -56,7 +56,11 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="The Haggle Line", lifespan=lifespan)
 memory = Memory()
 
-VOICES = {"merchant": config.VOICE_MERCHANT, "landlord": config.VOICE_LANDLORD}
+VOICES = {
+    "merchant": config.VOICE_MERCHANT,
+    "landlord": config.VOICE_LANDLORD,
+    "manager": config.VOICE_MANAGER,
+}
 
 
 def _host(request: Request) -> str:

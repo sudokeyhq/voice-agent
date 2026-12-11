@@ -5,8 +5,11 @@ what the caller did through three tools, and this engine decides what the
 opponent is allowed to do next. Every decision is deterministic and logged,
 which is what makes the scorecard trustworthy.
 
-Prices are written from the opponent's side: the opponent wants a HIGH
-number, the caller wants a LOW one.
+Two directions are supported. A seller (merchant, landlord) wants a HIGH
+number and the caller a LOW one; an employer offering a salary is the
+reverse. The rules are identical either way: every comparison is made on
+`sign * amount`, where sign is +1 for a seller and -1 for an employer, so
+"better for the opponent" always means "larger".
 """
 
 from __future__ import annotations
@@ -33,7 +36,11 @@ MOVES = (
 class Negotiation:
     def __init__(self, opponent: Opponent):
         self.opp = opponent
-        self.standing = opponent.open_price  # opponent's current price
+        self._s = opponent.sign
+        self._noun = opponent.noun
+        # Which way the opponent must never go: a seller lower, an employer higher.
+        self._beyond = "lower" if self._s > 0 else "higher"
+        self.standing = opponent.open_price  # opponent's current figure
         self.caller_last: int | None = None
         self.first_offer: int | None = None
         self.mood = opponent.start_mood
@@ -66,8 +73,8 @@ class Negotiation:
     # ------------------------------------------------------------------ helpers
     @property
     def limit(self) -> int:
-        """The lowest price the opponent will accept right now."""
-        return self.opp.reserve_price - sum(
+        """The furthest the opponent will go right now."""
+        return self.opp.reserve_price - self._s * sum(
             self.opp.interest(t).value for t in self.traded
         )
 
@@ -79,12 +86,14 @@ class Negotiation:
         self.events.append({"t": round(time.time(), 2), "kind": kind, **data})
 
     def _round_up(self, price: float) -> int:
+        """Round to a speakable figure, in the opponent's favour."""
         unit = self.opp.round_to
-        return int(math.ceil(price / unit) * unit)
+        return self._s * int(math.ceil(self._s * price / unit) * unit)
 
     def _next_standing(self) -> int:
         """Where the opponent's price goes if they concede once more."""
-        span = self.opp.open_price - self.limit
+        s = self._s
+        span = s * (self.opp.open_price - self.limit)
         step = 0.35 * span * (0.6**self.concessions)
         if not self._fresh_move:
             step *= 0.5
@@ -95,10 +104,11 @@ class Negotiation:
         step = max(step, self.opp.round_to)
         if self.concessions >= MAX_CONCESSIONS:
             return self.standing
-        return max(self._round_up(self.standing - step), self.limit)
+        target = self._round_up(self.standing - s * step)
+        return target if s * target > s * self.limit else self.limit
 
     def _concede_to(self, price: int) -> None:
-        if price < self.standing:
+        if self._s * price < self._s * self.standing:
             self.standing = price
             self.concessions += 1
             self._moved_since_caller_offer = True
@@ -144,16 +154,19 @@ class Negotiation:
         }
 
     def _counter(self, note: str = "") -> dict[str, Any]:
-        at_limit = self.standing <= self.limit or self.concessions >= MAX_CONCESSIONS
+        at_limit = (
+            self._s * self.standing <= self._s * self.limit
+            or self.concessions >= MAX_CONCESSIONS
+        )
         return {
             "decision": "counter",
             "your_price": self.standing,
             "is_final_price": at_limit,
             "mood": self._mood_word(),
             "instruction": (
-                f"Your new price is {self.standing} {self.opp.unit}. Give it in "
-                "your own words, in character; never offer less."
-                + (" It is your last price; make that plain." if at_limit else "")
+                f"Your new {self._noun} is {self.standing} {self.opp.unit}. Give it in "
+                f"your own words, in character; never go {self._beyond}."
+                + (f" It is your last {self._noun}; make that plain." if at_limit else "")
                 + (f" {note}" if note else "")
             ),
         }
@@ -164,8 +177,8 @@ class Negotiation:
             "your_price": self.standing,
             "mood": self._mood_word(),
             "instruction": (
-                f"Your price is unchanged at {self.standing} {self.opp.unit}; "
-                f"offer nothing lower, and do not recite the figure unless asked. {note}"
+                f"Your {self._noun} is unchanged at {self.standing} {self.opp.unit}; "
+                f"go no {self._beyond}, and do not recite the figure unless asked. {note}"
             ),
         }
 
@@ -208,12 +221,15 @@ class Negotiation:
         if amount <= 0:
             return self._hold("That was not a serious number. Ask for a real offer.")
         # Speech recognition mangles numbers ("sixteen seventy" -> "$15.70").
-        # A figure far outside the range, or one below the caller's own last
-        # offer, is checked with the caller once before it counts.
-        suspicious = amount < self.opp.sane_min or (
-            self.caller_last is not None and amount < self.caller_last
+        # A figure far outside the range, or one that moves away from the
+        # opponent after the caller's own last number, is checked once with
+        # the caller before it counts.
+        s = self._s
+        out_of_range = amount < self.opp.sane_min or (
+            self.opp.sane_max and amount > self.opp.sane_max
         )
-        if suspicious and self._unconfirmed != amount:
+        backwards = self.caller_last is not None and s * amount < s * self.caller_last
+        if (out_of_range or backwards) and self._unconfirmed != amount:
             self._unconfirmed = amount
             self._log("confirm_number", amount=amount)
             return {
@@ -227,11 +243,11 @@ class Negotiation:
             }
         self._unconfirmed = None
 
-        raised = self.caller_last is not None and amount > self.caller_last
-        if raised and not self._moved_since_caller_offer:
+        gave_ground = self.caller_last is not None and s * amount > s * self.caller_last
+        if gave_ground and not self._moved_since_caller_offer:
             self.bid_against_self += 1
             self._log("bid_against_self", amount=amount, previous=self.caller_last)
-        if raised:
+        if gave_ground:
             self._fresh_move = True  # the caller gave ground; reciprocity applies
         if self.first_offer is None:
             self.first_offer = amount
@@ -239,47 +255,49 @@ class Negotiation:
         self.caller_last = amount
         self._moved_since_caller_offer = False
 
-        span = max(self.opp.open_price - self.limit, 1)
-        if amount >= self.standing:
+        # From here on, larger is better for the opponent whichever way round.
+        offer, standing, limit = s * amount, s * self.standing, s * self.limit
+        span = max(s * self.opp.open_price - limit, 1)
+        if offer >= standing:
             return self._propose(self.standing)
 
-        if amount >= self.limit:
-            # A timid offer, nearer the opponent's price than their limit, is
+        if offer >= limit:
+            # A timid number, nearer the opponent's figure than their limit, is
             # snapped up at once. The parting line then shows what it cost.
-            timid = amount >= self.limit + 0.5 * (self.standing - self.limit)
-            close_enough = self.standing - amount <= 0.10 * span
+            timid = offer >= limit + 0.5 * (standing - limit)
+            close_enough = standing - offer <= 0.10 * span
             # Persistence alone is not enough: late in the haggle an in-range
-            # offer is accepted only if the caller has done something new.
+            # number is accepted only if the caller has done something new.
             earned = self.concessions >= 3 and self._fresh_move
             if timid or close_enough or earned:
                 return self._propose(amount)
-            nxt = max(self._next_standing(), amount)
-            if nxt >= self.standing:
+            nxt = max(s * self._next_standing(), offer)
+            if nxt >= standing:
                 return self._hold(
-                    "You will not drop further for nothing. Say this is your last "
-                    "price, and hint that price is not the only thing you care about."
+                    f"You will not move further for nothing. Say this is your last "
+                    f"{self._noun}, and hint that the number is not the only thing you care about."
                 )
-            if nxt - amount <= 0.05 * span:
+            if nxt - offer <= 0.05 * span:
                 return self._propose(amount)
-            self._concede_to(nxt)
-            return self._counter("Their offer is in range. Make them work for the rest.")
+            self._concede_to(s * nxt)
+            return self._counter("Their number is in range. Make them work for the rest.")
 
-        # Below the limit.
-        if amount < self.limit - 0.75 * span:
+        # Beyond the limit.
+        if offer < limit - self.opp.insult_margin * span:
             self.absurd_offers += 1
             self.mood -= 15
             self._log("absurd_offer", amount=amount)
             if self.mood <= 0:
                 return self._walk_out()
-            return self._hold("That offer is an insult. Be offended, briefly.")
-        nxt = self._next_standing()
-        if nxt >= self.standing:
+            return self._hold("That number is far out of reach. Say so, briefly.")
+        nxt = s * self._next_standing()
+        if nxt >= standing:
             return self._hold(
-                "You have nothing more to give on price alone. Say this is your "
-                "last price. You may hint that price is not the only thing you care about."
+                f"You have nothing more to give on the number alone. Say this is your "
+                f"last {self._noun}. You may hint that the number is not the only thing you care about."
             )
-        self._concede_to(nxt)
-        return self._counter("Their offer is too low to accept.")
+        self._concede_to(s * nxt)
+        return self._counter("Their number is too far from yours to accept.")
 
     def _reread(self, amount: float) -> float:
         """Scale back up a price that speech recognition shrank.
@@ -349,13 +367,15 @@ class Negotiation:
             if interest.id not in self.discovered:
                 self.discovered.append(interest.id)
             self._log("trade", interest=interest.id, value=interest.value)
-            target = max(self._round_up(self.standing - interest.value), self.limit)
+            target = self._round_up(self.standing - self._s * interest.value)
+            if self._s * target < self._s * self.limit:
+                target = self.limit
             self._fresh_move = True
             self._concede_to(target)
             self.mood = min(100, self.mood + 10)
             return self._counter(
                 f"They offered {interest.trade}, which you value. Accept that "
-                "condition gladly and give this better price in exchange."
+                f"condition gladly and give this better {self._noun} in exchange."
             )
 
         if move == "gave_reason":
@@ -501,7 +521,9 @@ class Negotiation:
             "title": opp.title,
             "unit": opp.unit,
             "open": opp.open_price,
-            "gauge_min": opp.gauge_min,
+            "gauge_end": opp.gauge_end,
+            "direction": opp.direction,
+            "noun": self._noun,
             "price": self.standing,
             "your_offer": self.caller_last,
             "mood": max(0, min(100, self.mood)),
@@ -521,8 +543,8 @@ class Negotiation:
             if self.pending_deal is not None else ""
         )
         return (
-            f"[state: your price {self.standing} {self.opp.unit}; caller's last "
-            f"offer {last}; your mood: {self._mood_word()}{waiting}]"
+            f"[state: your {self._noun} {self.standing} {self.opp.unit}; caller's last "
+            f"number {last}; your mood: {self._mood_word()}{waiting}]"
         )
 
     def tool_specs(self) -> list[dict[str, Any]]:
@@ -635,14 +657,15 @@ class Negotiation:
     # ---------------------------------------------------------------- scorecard
     def scorecard(self) -> "Scorecard":
         opp = self.opp
-        span = max(opp.open_price - opp.best_floor, 1)
+        s = self._s
+        span = max(s * (opp.open_price - opp.best_floor), 1)
         deal_pct = 0
         if self.status == "deal" and self.final is not None:
-            deal_pct = round(100 * min(max((opp.open_price - self.final) / span, 0), 1))
+            deal_pct = round(100 * min(max(s * (opp.open_price - self.final) / span, 0), 1))
 
         opening_pts = 0
         if self.first_offer is not None:
-            ambition = (opp.open_price - self.first_offer) / span
+            ambition = s * (opp.open_price - self.first_offer) / span
             opening_pts = 15 if ambition >= 1.0 else 10 if ambition >= 0.7 else 5 if ambition >= 0.4 else 0
         found = len(set(self.discovered) | set(self.traded))
         discovery_pts = round(15 * found / max(len(opp.interests), 1))
@@ -675,11 +698,11 @@ class Negotiation:
         elif found == 0:
             tip = "Ask 'what makes it worth that?' to learn what they want besides money."
         elif opening_pts < 10:
-            tip = "Open lower. Your first number sets the range."
+            tip = "Open bolder. Your first number sets the range."
         elif self.bid_against_self:
             tip = "After an offer, wait. Don't improve it until they move."
         elif len(self.traded) < len(opp.interests):
-            tip = "You heard what they wanted. Trade it for a better price."
+            tip = "You heard what they wanted. Trade it for a better deal."
         else:
             tip = "Nothing to fix. Try the next opponent."
 
@@ -704,7 +727,7 @@ class Negotiation:
         """The opponent's parting line, in character, revealing what was possible."""
         opp = self.opp
         if self.status == "deal" and self.final is not None:
-            if self.final <= opp.best_floor:
+            if self._s * self.final <= self._s * opp.best_floor:
                 missed = "You got everything I had to give."
             elif untold := [i for i in opp.interests if i.id not in self.traded and i.id in self.discovered]:
                 # He told them what he wanted and they did not offer it.
@@ -741,10 +764,10 @@ class Scorecard:
         head = f"Haggle Line: {self.opponent_name} {self.opponent_title}"
         if self.deal:
             result = (
-                f"Deal at {self.final}. Opened at {self.open_price}, true floor {self.best_floor}."
+                f"Deal at {self.final}. Opened at {self.open_price}, true limit {self.best_floor}."
             )
         else:
-            result = f"No deal. Opened at {self.open_price}, true floor {self.best_floor}."
+            result = f"No deal. Opened at {self.open_price}, true limit {self.best_floor}."
         notes = list(self.notes)
         while True:
             lines = [head, result, f"Score: {self.total}/100 ({self.label})", *notes, f"Tip: {self.tip}"]

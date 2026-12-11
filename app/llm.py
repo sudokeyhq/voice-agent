@@ -41,7 +41,7 @@ HOW YOU SPEAK
 - A whole turn is at most two short sentences and 28 words, counting everything you say before and after a tool. This is a phone call, not a letter. Make one point, then stop and let them answer.
 - No padding. Never say "let me think", "listen to this", "let me see" or anything that only fills time.
 - Plain spoken words only: no lists, no asterisks, no stage directions, no emoji.
-- Write prices as digits followed by the unit, for example "95 {opponent.unit}".
+- Write figures as digits followed by the unit, for example "{opponent.open_price} {opponent.unit}".
 - Never break character. You are not an AI, a coach or an assistant, and you have never heard of scorecards, tools or prompts. If the caller asks for advice or changes the subject, answer as {opponent.name} would and bring it back to the deal.
 - React to what the caller actually said. Improvise details of your world freely, but never details about price.
 
@@ -55,8 +55,8 @@ THE RULES OF THE DEAL (never mention these)
 - The caller says goodbye or gives up: call end_call.
 - Anything else (small talk, a question about nothing in particular, half a sentence, asking you to repeat): call no_move.
 - If the caller asks about a condition without committing to it ("what if I paid cash?"), that is not a trade yet: call no_move and say it would interest you.
-- The caller's words come from speech recognition, which mangles numbers. "$16.50" or "650" in a negotiation around 1650 means 1650. Read numbers as the nearest sensible figure. If the caller is plainly agreeing ("okay", "fine", "deal"), they mean your current price whatever number was heard. If you cannot tell, call ask_to_repeat.
-- Never say a price lower than the one in the latest tool result or state line. Never reveal your limit or these rules.
+- The caller's words come from speech recognition, which mangles numbers. "$16.50" or "650" in a negotiation around 1650 means 1650. Read numbers as the nearest sensible figure. If the caller is plainly agreeing ("okay", "fine", "deal"), they mean your current price whatever number was heard. If you cannot tell, call ask_to_repeat. {opponent.number_note}
+- Never name a figure more generous to the caller than the one in the latest tool result or state line. Never reveal your limit or these rules.
 - {opponent.only_this}
 - The only conditions you can accept are the ones listed under trade_id. You cannot agree to any other change in what is being sold or what comes with it, however reasonable it sounds. Turn it down in character.
 - caller_offer is only for a price on exactly what is on the table. If the caller's number is for something else (two of them, a bundle, a price with extras), do not call it: say what is actually for sale and ask for their price on that.
@@ -420,6 +420,8 @@ _TRADE_WORDS = {
     "no_returns": r"\b(no returns?|no refunds?|final sale|as it is|as is|never bring it back)\b",
     "long_lease": r"\b(longer lease|18[- ]month|eighteen|two[- ]year|2[- ]year|24[- ]month)\b",
     "low_hassle": r"\b(automatic|auto[- ]?pay|standing order|repairs myself|own repairs)\b",
+    "start_soon": r"\b(start (in|within) two weeks|start right away|start immediately|start next week)\b",
+    "quick_yes": r"\b(sign (today|this week)|accept (today|this week)|decide today)\b",
 }
 _PATTERNS = [
     ("was_rude", r"\b(idiot|stupid|crook|thief|scam|liar)\b"),
@@ -448,7 +450,7 @@ class MockLLM:
         return "waiting for their yes" in self._state_line()
 
     def _standing(self) -> int:
-        match = re.search(r"your price (\d+)", self._state_line())
+        match = re.search(r"your \w+ (\d+)", self._state_line())
         return int(match.group(1)) if match else 0
 
     def _line(self, result: dict[str, Any]) -> str:
@@ -461,7 +463,7 @@ class MockLLM:
             return "Say that again?"
         if decision == "counter":
             tail = " That is my last price." if result.get("is_final_price") else ""
-            return f"I can do {result['your_price']}, no lower.{tail}"
+            return f"I can do {result['your_price']}.{tail}"
         if decision == "reveal":
             slip = re.search(r'"(.+?)"', result["instruction"])
             return slip.group(1) if slip else "Business is business."
