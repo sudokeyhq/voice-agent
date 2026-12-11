@@ -44,6 +44,7 @@ class Negotiation:
         self.caller_last: int | None = None
         self.first_offer: int | None = None
         self.mood = opponent.start_mood
+        self.time_short = False  # the call is about to hit its time limit
         self.status = "open"  # open | deal | no_deal
         self.end_reason = ""
         self.final: int | None = None
@@ -477,6 +478,12 @@ class Negotiation:
             ),
         }
 
+    def warn_time(self) -> None:
+        """The call is close to its time limit: the character must start closing."""
+        if self.is_open and not self.time_short:
+            self.time_short = True
+            self._log("time_warning")
+
     def end_call(self, reason: str = "caller_left") -> dict[str, Any]:
         """The caller is leaving without a deal, or said goodbye."""
         if self.is_open:
@@ -570,9 +577,15 @@ class Negotiation:
             f"; you asked if they agree to {self.pending_deal}, waiting for their yes or no"
             if self.pending_deal is not None else ""
         )
+        hurry = (
+            "; TIME IS NEARLY UP, about a minute left: if you have not said so yet, "
+            "tell the caller in character that you have to go very soon, and press "
+            "them for their final number"
+            if self.time_short and self.is_open else ""
+        )
         return (
             f"[state: your {self._noun} {self.standing} {self.opp.unit}; caller's last "
-            f"number {last}; your mood: {self._mood_word()}{waiting}]"
+            f"number {last}; your mood: {self._mood_word()}{waiting}{hurry}]"
         )
 
     def tool_specs(self) -> list[dict[str, Any]]:

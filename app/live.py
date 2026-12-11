@@ -164,6 +164,8 @@ def moments(events: list[dict[str, Any]], opp: Opponent, price_before: int, pric
             out.append({"kind": "move", "text": f"Not agreed at {event['price']}: the haggle goes on"})
         elif kind == "deal":
             out.append({"kind": "deal", "text": f"Deal at {event['price']}"})
+        elif kind == "time_warning":
+            out.append({"kind": "warn", "text": f"About a minute left: {name} wants an answer"})
         elif kind == "ended":
             text = _ENDINGS.get(event.get("reason", ""), "The round is over")
             out.append({"kind": "end", "text": text.format(name=name)})

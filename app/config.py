@@ -69,6 +69,9 @@ DB_PATH = os.getenv("DB_PATH", "haggle.db")
 # Cost guards: a call is ended after this long or this many caller turns.
 MAX_CALL_SECONDS = int(os.getenv("MAX_CALL_SECONDS", "360"))
 MAX_TURNS = int(os.getenv("MAX_TURNS", "40"))
+# This long before the time limit, the character says time is nearly up and
+# the browser page starts a countdown. 0 turns the warning off.
+CALL_WARNING_SECONDS = int(os.getenv("CALL_WARNING_SECONDS", "60"))
 
 # Voice. Leave a voice empty to use the provider's default.
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "ElevenLabs")

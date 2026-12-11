@@ -368,6 +368,45 @@ def test_time_limit_ends_a_call_even_after_the_round_closed(monkeypatch, no_spee
     assert asyncio.run(run())[-1] == {"type": "end"}
 
 
+def test_a_minute_before_the_limit_the_character_and_page_are_warned(monkeypatch, no_speech_wait):
+    import asyncio
+
+    from app.session import CallSession
+
+    monkeypatch.setattr(config, "MAX_CALL_SECONDS", 3)
+    monkeypatch.setattr(config, "CALL_WARNING_SECONDS", 2.9)
+
+    class Hub:
+        def __init__(self):
+            self.states, self.moments = [], []
+
+        def publish(self, call_sid, state, moments=(), ended=False):
+            self.states.append(state)
+            self.moments.extend(moments)
+
+    hub = Hub()
+
+    async def run():
+        async def send(message):
+            pass
+
+        call = CallSession(send, Memory(":memory:"), require_token=False, live_hub=hub)
+        await call.handle({"type": "setup", "callSid": "CAw", "from": "+1555", "customParameters": {}})
+        assert "TIME IS NEARLY UP" not in call.negotiation.state_line()
+        assert hub.states[-1]["seconds_left"] is None  # no countdown before the warning
+        await asyncio.sleep(0.3)
+        warned = call.negotiation.state_line()
+        await call.close()
+        return warned
+
+    warned = asyncio.run(run())
+    assert "TIME IS NEARLY UP" in warned and "final number" in warned
+    counting = [s["seconds_left"] for s in hub.states if s["seconds_left"] is not None]
+    assert counting and 1 <= counting[0] <= 3
+    assert any("About a minute left" in m["text"] for m in hub.moments)
+    assert hub.states[-1]["seconds_left"] is None  # the round is over: countdown gone
+
+
 def test_third_caller_level_is_the_hiring_manager(client):
     from app.engine import Negotiation
     from app.opponents import LANDLORD, MERCHANT

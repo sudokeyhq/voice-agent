@@ -85,6 +85,7 @@ class CallSession:
         self._finalized = False
         self._closing = False
         self._spoken = ""  # what the current turn has sent so far
+        self._deadline = 0.0  # monotonic time the call is ended at
 
     # ---------------------------------------------------------------- incoming
     async def handle(self, message: dict[str, Any]) -> None:
@@ -129,6 +130,7 @@ class CallSession:
             self.negotiation.state_line,
             speaker=opponent.name,
         )
+        self._deadline = time.monotonic() + config.MAX_CALL_SECONDS
         self._watchdog = asyncio.create_task(self._time_limit())
         self._publish()
         log.info("Call %s: %s vs %s", self.call_sid, self.caller[:5] + "...", opponent.id)
@@ -146,6 +148,11 @@ class CallSession:
         events = self.negotiation.events[self._published:]
         self._published = len(self.negotiation.events)
         state = self.negotiation.snapshot()
+        # Once the warning is out, the page counts down to the time limit.
+        state["seconds_left"] = (
+            max(0, round(self._deadline - time.monotonic()))
+            if self.negotiation.time_short and self.negotiation.is_open else None
+        )
         if self.scorecard is not None:
             # The round is over: now the page may show what was possible.
             card = self.scorecard
@@ -276,7 +283,16 @@ class CallSession:
         await sms.send_scorecard(self.caller, self.line, self.sms_body)
 
     async def _time_limit(self) -> None:
-        await asyncio.sleep(config.MAX_CALL_SECONDS)
+        warning = config.CALL_WARNING_SECONDS
+        if 0 < warning < config.MAX_CALL_SECONDS:
+            await asyncio.sleep(config.MAX_CALL_SECONDS - warning)
+            # The character says so on its next line (the state line tells it),
+            # and the browser page starts a countdown.
+            if self.negotiation and self.negotiation.is_open and not self._closing:
+                log.info("Call %s: %ds left, warning the character", self.call_sid, warning)
+                self.negotiation.warn_time()
+                self._publish()
+        await asyncio.sleep(max(0.0, self._deadline - time.monotonic()))
         # Ends the call whatever the round's state, so no call can outlive this.
         if self.negotiation and not self._closing:
             log.info("Call %s hit the time limit", self.call_sid)

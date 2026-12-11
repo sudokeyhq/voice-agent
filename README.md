@@ -188,7 +188,7 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
 pytest
 ```
 
-100 tests: the engine's guarantees, a full call over a real WebSocket using the
+101 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
@@ -214,7 +214,9 @@ against fake clients.
 - The WebSocket accepts a call only with a token issued by `/twiml` for that call and that caller.
 - Twilio signature validation on every webhook, on by default once `TWILIO_AUTH_TOKEN` is set.
 - The server will not start with the default or a short `SECRET_KEY`.
-- Calls end after `MAX_CALL_SECONDS` or `MAX_TURNS`, to protect credits.
+- Calls end after `MAX_CALL_SECONDS` or `MAX_TURNS`, to protect credits. `CALL_WARNING_SECONDS`
+  before the end, the character says time is nearly up and asks for a final number, and the
+  browser page shows a countdown.
 - Browser calls need a ten-minute token, are rate-limited per address, and can require an access code.
 - Secrets live in `.env`, which is git-ignored.
 
