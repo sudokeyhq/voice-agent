@@ -272,7 +272,8 @@
     var status = el('live-status');
     status.className = 'pill ' + state.status;
     status.textContent = state.status === 'deal' ? 'Deal at ' + state.final
-      : state.status === 'no_deal' ? 'No deal' : 'Haggling';
+      : state.status === 'no_deal' ? 'No deal'
+      : state.pending_deal != null ? 'Deal at ' + state.pending_deal + '? Say yes or no' : 'Haggling';
     if (state.reveal) {
       // Only after the round does the page learn what was possible.
       el('mark-floor').hidden = false;

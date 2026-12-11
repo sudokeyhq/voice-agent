@@ -156,6 +156,12 @@ def moments(events: list[dict[str, Any]], opp: Opponent, price_before: int, pric
             interest = opp.interest(event["interest"])
             if interest:
                 out.append({"kind": "found", "text": f"Trade accepted: {interest.trade}"})
+        elif kind == "unclear":
+            out.append({"kind": "move", "text": f"{name} did not catch that and asked again"})
+        elif kind == "deal_proposed":
+            out.append({"kind": "offer", "text": f"{name} would take {event['price']}: waiting for your yes"})
+        elif kind == "deal_declined":
+            out.append({"kind": "move", "text": f"Not agreed at {event['price']}: the haggle goes on"})
         elif kind == "deal":
             out.append({"kind": "deal", "text": f"Deal at {event['price']}"})
         elif kind == "ended":

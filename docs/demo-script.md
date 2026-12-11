@@ -49,8 +49,9 @@ time. No VO in this section: let the call play.
 | 3 | "I'll pay cash. Right now, today." | Brightens, accepts the condition. | *Trade accepted*, Silas **91** |
 | 4 | "What else is bothering you?" | Complains about a refund last week. | Banner: *He dreaded another refund* |
 | 5 | "Then it's a final sale. No returns, ever." | Agrees, gives ground. | *Trade accepted*, Silas **84** |
-| 6 | "Sixty." | Grumbles, agrees. | **Deal at 60** |
-| 7 | *(listen)* | "Sold at 60 dollars. Between us? I would have gone to 45 if you had pushed once more. Go on, before I change my mind." *(fixed parting line)* | Dashed line at **45**, *Score 90/100, Shark* |
+| 6 | "Sixty." | Grumbles: "60, then. Do we have a deal?" | Pill: *Deal at 60? Say yes or no* |
+| 7 | "Yes. Deal." | Agrees. | **Deal at 60** |
+| 8 | *(listen)* | "Sold at 60 dollars. Between us? I would have gone to 45 if you had pushed once more. Go on, before I change my mind." *(fixed parting line)* | Dashed line at **45**, *Score 90/100, Shark* |
 
 **Editing:** keep turns 1, 3 and 6 complete, and trim the silences between
 turns. If the take runs long, cut turn 4's answer down to its first sentence.

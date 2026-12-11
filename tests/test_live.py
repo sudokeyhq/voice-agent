@@ -60,7 +60,7 @@ def test_a_quiet_line_gets_heartbeats_and_a_full_hub_refuses():
 
 
 def test_a_whole_call_streams_to_the_live_view(client):  # noqa: F811
-    play_call(client, ["Why is it so expensive?", "I can pay cash today.", "55", "60", "Okay, deal."], sid="CAlive1")
+    play_call(client, ["Why is it so expensive?", "I can pay cash today.", "55", "60", "Okay, deal.", "Yes."], sid="CAlive1")
     # The call is over, so the stream replays everything and then closes.
     response = client.get("/live?call=CAlive1")
     assert response.status_code == 200

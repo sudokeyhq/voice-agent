@@ -309,7 +309,8 @@ def test_interrupting_the_closing_line_still_ends_the_call(no_speech_wait):
             self.negotiation = negotiation
 
         async def respond(self, _text):
-            self.negotiation.caller_offer(self.negotiation.standing)  # deal
+            self.negotiation.caller_offer(self.negotiation.standing)
+            self.negotiation.answer_deal(True)  # deal
             yield "Done, it is yours "
             await asyncio.sleep(10)  # still talking when the caller cuts in
             yield "and a fine choice."

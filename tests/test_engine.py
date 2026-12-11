@@ -13,7 +13,8 @@ def test_opponents_are_coherent():
 def test_accepting_the_asking_price_closes_at_that_price():
     n = Negotiation(MERCHANT)
     result = n.caller_offer(120)
-    assert result["decision"] == "deal" and n.final == 120
+    assert result["decision"] == "confirm_deal" and n.is_open  # asks first
+    assert n.answer_deal(True)["decision"] == "deal" and n.final == 120
     assert n.scorecard().deal_pct == 0
 
 
@@ -103,6 +104,8 @@ def test_a_perfect_run_reaches_the_best_floor():
             break
         n.note_move("gave_reason")
         n.caller_offer(LANDLORD.best_floor)
+        if n.pending_deal is not None:
+            n.answer_deal(True)
     assert n.status == "deal" and n.final == LANDLORD.best_floor
     card = n.scorecard()
     assert card.deal_pct == 100 and card.total >= 85
@@ -120,6 +123,7 @@ def test_scorecard_text_is_plain_ascii_and_short():
     n.note_move("hedged_or_apologised")
     n.caller_offer(70)
     n.caller_offer(n.standing)
+    n.answer_deal(True)
     text = n.scorecard().to_sms("Call back to face Mr. Russo the landlord.")
     assert text.isascii() and len(text) <= 480
     assert "Deal at" in text and "Score:" in text
@@ -136,9 +140,11 @@ def test_parting_line_names_what_was_heard_but_not_offered():
     n = Negotiation(LANDLORD)
     n.note_move("asked_open_question")  # hears about the empty flat
     n.caller_offer(1800)
+    n.answer_deal(True)
     assert "if you had signed for longer" in n.epilogue()
     quiet = Negotiation(LANDLORD)
     quiet.caller_offer(1800)
+    quiet.answer_deal(True)
     assert "worked out what else I wanted" in quiet.epilogue()
 
 
@@ -206,3 +212,65 @@ def test_only_numbers_that_fit_one_way_are_scaled():
     assert n.caller_offer(3)["decision"] == "confirm"  # 300 and 30 both fit nothing
     m = Negotiation(MERCHANT)  # Silas's prices are small: 3 means 3
     assert m.caller_offer(3)["decision"] == "confirm" and m.caller_last is None
+
+
+# ------------------------------------------------- a deal needs a clear yes
+def test_a_deal_is_only_proposed_until_the_caller_says_yes():
+    """Seen on a live call: "A $110." (a question, or the caller repeating his
+    price) closed the deal at once, with no chance to say no."""
+    n = Negotiation(MERCHANT)
+    n.caller_offer(20)
+    assert n.caller_offer(n.standing)["decision"] == "confirm_deal"
+    price = n.pending_deal
+    assert n.is_open and n.final is None and "waiting for their yes" in n.state_line()
+    # Saying the number back is not a yes.
+    assert n.caller_offer(price)["decision"] == "confirm_deal" and n.is_open
+    assert n.answer_deal(True)["decision"] == "deal" and n.final == price
+
+
+def test_saying_no_keeps_the_haggle_going_and_the_offer_standing():
+    n = Negotiation(MERCHANT)
+    n.caller_offer(n.standing)
+    result = n.answer_deal(False)
+    assert result["decision"] == "hold" and n.is_open and n.final is None
+    assert [e["kind"] for e in n.events][-1] == "deal_declined"
+    # Seen with the real model: after a hesitant reply the character asked
+    # again, and the later "yes" must still close the deal.
+    assert n.answer_deal(True)["decision"] == "deal" and n.final == 120
+
+
+def test_a_trade_withdraws_the_proposed_price():
+    n = Negotiation(MERCHANT)
+    n.caller_offer(n.standing)
+    n.note_move("offered_trade", "cash_today")
+    assert n.pending_deal is None and n.standing < 120
+
+
+def test_a_new_number_replaces_the_proposed_deal():
+    n = Negotiation(MERCHANT)
+    n.caller_offer(50)
+    n.caller_offer(n.standing)  # "99?" -> "99, then. Do we have a deal?"
+    n.caller_offer(70)  # "No, 70."
+    assert n.pending_deal is None and n.is_open and n.final is None
+    assert "deal_declined" in [e["kind"] for e in n.events]
+
+
+def test_answer_deal_with_nothing_on_the_table_changes_nothing():
+    n = Negotiation(MERCHANT)
+    assert n.answer_deal(True)["decision"] == "hold" and n.is_open
+    assert n.dispatch("answer_deal", {})["decision"] == "error"
+
+
+def test_garbled_words_change_nothing():
+    n = Negotiation(MERCHANT)
+    result = n.dispatch("ask_to_repeat", {})
+    assert result["decision"] == "unclear" and "say it again" in result["instruction"]
+    assert n.caller_last is None and n.standing == 120 and n.events[-1]["kind"] == "unclear"
+
+
+def test_no_then_a_new_number_is_one_decline():
+    n = Negotiation(MERCHANT)
+    n.caller_offer(110)  # proposed
+    n.answer_deal(False)
+    n.caller_offer(115)
+    assert [e["kind"] for e in n.events].count("deal_declined") == 1
