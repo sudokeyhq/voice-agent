@@ -15,7 +15,35 @@
     font: 17px/1.55 Georgia, "Times New Roman", serif;
     display: flex; justify-content: center; padding: 48px 20px;
   }
-  main { width: 100%; max-width: 560px; }
+  /* Scenario list on the left, the call on the right; stacked on phones. */
+  .layout {
+    width: 100%; max-width: 940px; display: grid; gap: 0 44px; align-items: start;
+    grid-template-columns: 290px minmax(0, 1fr);
+    grid-template-rows: auto 1fr; /* the tall list stretches the last row, not the intro */
+    grid-template-areas: "aside intro" "aside main";
+  }
+  .intro { grid-area: intro; }
+  main { grid-area: main; width: 100%; max-width: 560px; }
+  .scenarios { grid-area: aside; position: sticky; top: 48px; border: 0; margin: 0; padding: 0; min-width: 0; }
+  .scenarios legend { padding: 0; margin-bottom: 14px; }
+  .scenario {
+    display: block; position: relative; cursor: pointer; margin-bottom: 12px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .scenario:hover { border-color: #c9b58f; }
+  .scenario input { position: absolute; opacity: 0; pointer-events: none; }
+  .scenario.selected { border-color: var(--brass); box-shadow: 0 0 0 2px var(--brass) inset; }
+  .scenario:focus-within { outline: 2px solid var(--brass-dark); outline-offset: 2px; }
+  .scenarios:disabled .scenario { cursor: default; }
+  .scenarios:disabled .scenario:not(.selected) { opacity: .5; }
+  .sc-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .sc-name { font-size: 20px; line-height: 1.2; }
+  .sc-badge { font: 600 10px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--brass-dark); background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 5px 8px; white-space: nowrap; }
+  .sc-title { display: block; font: 600 11px/1.4 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
+  .sc-pitch { display: block; font: 14px/1.45 system-ui, sans-serif; color: var(--ink); margin-top: 8px; }
+  .sc-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; font: 13px/1.4 system-ui, sans-serif; color: var(--muted); }
+  .sc-meta .won { color: #3f5a22; font-weight: 600; }
   .kicker { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--brass-dark); }
   h1 { font-size: 44px; line-height: 1.05; margin: 10px 0 14px; font-weight: 400; letter-spacing: -.01em; }
   p.lede { color: var(--muted); margin: 0 0 30px; }
@@ -89,17 +117,32 @@
   .moments li.move, .moments li.end { color: var(--muted); }
   .result { font: 15px/1.5 system-ui, sans-serif; color: var(--muted); margin: 20px 0 0; }
   .result b { color: var(--ink); }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "intro" "aside" "main"; max-width: 560px; }
+    .scenarios { position: static; margin-bottom: 22px; }
+    /* Keep the Call button near the top: only the chosen card shows its description. */
+    .scenario { padding: 13px 16px; margin-bottom: 10px; }
+    .scenario:not(.selected) .sc-pitch { display: none; }
+  }
   @media (max-width: 480px) { .meters { grid-template-columns: 1fr; } body { padding: 32px 16px; } h1 { font-size: 36px; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<main>
+<div class="layout">
+<header class="intro">
   <div class="kicker">The Haggle Line</div>
   <h1>Someone stubborn is waiting on the other end.</h1>
-  <p class="lede">Call and bargain out loud. Silas the merchant answers first. Get a deal out of him and next time your landlord picks up.</p>
+  <p class="lede">Pick who answers, then bargain out loud. Each of them wants something besides money.</p>
+</header>
 
+<fieldset class="scenarios" id="scenarios" hidden>
+  <legend class="kicker">Choose who answers</legend>
+  <div id="scenario-list"></div>
+</fieldset>
+
+<main>
   <div class="card">
     <input id="code" type="password" placeholder="Access code" autocomplete="off" hidden>
     <button id="call" disabled>Call the line</button>
@@ -147,11 +190,12 @@
 
   <ol>
     <li>Allow the microphone when your browser asks.</li>
-    <li>He names a price. Say a lower one. Ask him why it costs what it costs.</li>
+    <li>They name a figure. Counter it, and ask why it is what it is.</li>
     <li>Watch the price move as you talk. Agree a price or walk away; your scorecard appears here.</li>
     <li>Call again. The line remembers you.</li>
   </ol>
 </main>
+</div>
 
 <script src="/static/vendor/twilio-voice-sdk-2.19.1.min.js"></script>
 <script>
@@ -161,6 +205,7 @@
   var codeInput = document.getElementById('code');
   var statusLine = document.getElementById('status');
   var device = null, call = null, callSid = null, liveStream = null, bannerTimer = null;
+  var scenarios = [], chosen = null;
 
   function say(text, kind) { statusLine.textContent = text; statusLine.className = kind || ''; }
 
@@ -178,10 +223,81 @@
   }
   var visitor = visitorId();
 
+  // ------------------------------------------------------------ scenarios
+  function money(amount, unit) {
+    return '$' + amount.toLocaleString('en-US') + unit.replace(/^dollars/, '');
+  }
+
+  function record(s) {
+    if (!s.attempts) return { text: 'Not tried yet', won: false };
+    if (s.beaten) return { text: 'Beaten · best ' + s.best + '/100', won: true };
+    return { text: 'Tried ' + s.attempts + '× · best ' + s.best + '/100', won: false };
+  }
+
+  function callLabel() {
+    var pick = scenarios.filter(function (s) { return s.id === chosen; })[0];
+    return pick ? 'Call ' + pick.name : 'Call the line';
+  }
+
+  function choose(id) {
+    chosen = id;
+    try { localStorage.setItem('haggle-scenario', id); } catch (e) {}
+    Array.prototype.forEach.call(document.querySelectorAll('.scenario'), function (card) {
+      var on = card.getAttribute('data-id') === id;
+      card.classList.toggle('selected', on);
+      card.querySelector('input').checked = on;
+    });
+    if (!call) callButton.textContent = callLabel();
+  }
+
+  function renderScenarios(data) {
+    scenarios = data.scenarios;
+    var list = el('scenario-list');
+    list.textContent = '';
+    scenarios.forEach(function (s) {
+      var card = document.createElement('label');
+      card.className = 'scenario';
+      card.setAttribute('data-id', s.id);
+      var input = document.createElement('input');
+      input.type = 'radio'; input.name = 'scenario'; input.value = s.id;
+      input.addEventListener('change', function () { choose(s.id); });
+      var top = document.createElement('span'); top.className = 'sc-top';
+      var name = document.createElement('span'); name.className = 'sc-name'; name.textContent = s.name;
+      top.appendChild(name);
+      if (s.id === data.suggested) {
+        var badge = document.createElement('span'); badge.className = 'sc-badge'; badge.textContent = 'Up next';
+        top.appendChild(badge);
+      }
+      var title = document.createElement('span'); title.className = 'sc-title'; title.textContent = s.title;
+      var pitch = document.createElement('span'); pitch.className = 'sc-pitch'; pitch.textContent = s.pitch;
+      var meta = document.createElement('span'); meta.className = 'sc-meta';
+      var opens = document.createElement('span'); opens.textContent = 'Opens at ' + money(s.open, s.unit);
+      var rec = record(s);
+      var score = document.createElement('span'); score.textContent = rec.text;
+      if (rec.won) score.className = 'won';
+      meta.appendChild(opens); meta.appendChild(score);
+      [input, top, title, pitch, meta].forEach(function (part) { card.appendChild(part); });
+      list.appendChild(card);
+    });
+    el('scenarios').hidden = false;
+    var saved = null;
+    try { saved = localStorage.getItem('haggle-scenario'); } catch (e) {}
+    var known = function (id) { return scenarios.some(function (s) { return s.id === id; }); };
+    choose(known(chosen) ? chosen : known(saved) ? saved : data.suggested);
+  }
+
+  function loadScenarios() {
+    return fetch('/scenarios?visitor=' + encodeURIComponent(visitor))
+      .then(function (r) { return r.json(); })
+      .then(renderScenarios)
+      .catch(function () {});
+  }
+
   function idle(message, kind) {
     call = null;
     if (device) { try { device.destroy(); } catch (e) {} device = null; }
-    callButton.textContent = 'Call the line';
+    el('scenarios').disabled = false;
+    callButton.textContent = callLabel();
     callButton.className = '';
     callButton.disabled = false;
     muteButton.hidden = true;
@@ -196,7 +312,8 @@
         if (data.ready) {
           document.getElementById('scorecard-text').textContent = data.text;
           document.getElementById('scorecard').style.display = 'block';
-          say('Call again to see who answers.');
+          say('Call again, or pick someone else on the left.');
+          loadScenarios();  // the new score shows on the card
         } else if (tries > 0) {
           setTimeout(function () { showScorecard(tries - 1); }, 1000);
         }
@@ -325,6 +442,7 @@
 
   function startCall() {
     callButton.disabled = true;
+    el('scenarios').disabled = true;  // no switching characters mid-call
     resetLive();
     document.getElementById('scorecard').style.display = 'none';
     say('Connecting…');
@@ -338,7 +456,8 @@
         if (!result.ok) throw new Error(result.data.error || 'Could not start the call.');
         device = new Twilio.Device(result.data.token, { codecPreferences: ['opus', 'pcmu'] });
         device.on('error', function (error) { idle(error.message || 'The call failed.', 'bad'); });
-        return device.connect();
+        // The chosen scenario travels with the call to /twiml.
+        return device.connect({ params: chosen ? { opponent: chosen } : {} });
       })
       .then(function (newCall) {
         call = newCall;
@@ -395,6 +514,7 @@
       }
       codeInput.hidden = !config.needsCode;
       idle();
+      loadScenarios();
     })
     .catch(function () { say('Could not reach the server.', 'bad'); });
 })();

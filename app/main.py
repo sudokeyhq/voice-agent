@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, live
 from .memory import Memory, choose_opponent, greeting_for
-from .opponents import OPPONENTS
+from .opponents import LADDER, OPPONENTS
 from .session import CallSession, call_token
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -159,6 +159,32 @@ async def token(request: Request) -> JSONResponse:
     return JSONResponse({"token": grant.to_jwt()})
 
 
+@app.get("/scenarios")
+async def scenarios(visitor: str = "") -> JSONResponse:
+    """The characters the page can call, with this browser's record against each."""
+    known = bool(_VISITOR_ID.match(visitor))
+    history = memory.history(f"client:web-{visitor}") if known else None
+    suggested = choose_opponent(history).id if history else LADDER[0].id
+    return JSONResponse({
+        "suggested": suggested,
+        "scenarios": [
+            {
+                "id": o.id,
+                "name": o.name,
+                "title": o.title,
+                "pitch": o.pitch,
+                "lesson": o.lesson,
+                "open": o.open_price,
+                "unit": o.unit,
+                "attempts": history.attempts.get(o.id, 0) if history else 0,
+                "best": history.best.get(o.id) if history else None,
+                "beaten": history.beaten(o.id) if history else False,
+            }
+            for o in LADDER
+        ],
+    })
+
+
 @app.get("/scorecard")
 async def scorecard(call: str = "") -> JSONResponse:
     """The call's id is long and random, and only the caller's page knows it."""
@@ -204,7 +230,14 @@ async def twiml(request: Request) -> Response:
     call_sid = form.get("CallSid", "")
     history = memory.history(caller)
     # ?opponent=landlord on the webhook URL forces a character while testing.
-    opponent = OPPONENTS.get(request.query_params.get("opponent", "")) or choose_opponent(history)
+    # A browser call names the scenario the caller picked on the page (sent as
+    # a call parameter, so it arrives in Twilio's signed form). Phone callers
+    # cannot choose and get the next character on the ladder.
+    opponent = (
+        OPPONENTS.get(request.query_params.get("opponent", ""))
+        or OPPONENTS.get(form.get("opponent", ""))
+        or choose_opponent(history)
+    )
     greeting = greeting_for(opponent, history)
 
     attrs = {

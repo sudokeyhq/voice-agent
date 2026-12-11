@@ -382,3 +382,28 @@ def test_third_caller_level_is_the_hiring_manager(client):
     assert "Anika from Brightloop" in xml and 'voice="vClXJXA8GI2rtwhNsOja"' in xml
     replies, _ = play_call(client, ["I can start in two weeks. 118000", "118000", "115000", "ok deal"], sid="CAm3")
     assert main.memory.history(CALLER).rounds == 3
+
+
+# ------------------------------------------------------------ choosing a scenario
+def test_scenarios_list_all_three_with_this_browsers_record(client):
+    visitor = "abc123abc123abce"
+    data = client.get("/scenarios").json()
+    assert [s["id"] for s in data["scenarios"]] == ["merchant", "landlord", "manager"]
+    assert data["suggested"] == "merchant" and all(s["pitch"] for s in data["scenarios"])
+    play_call(client, ["I can pay cash. 60", "60", "70", "okay deal", "yes"], sid="CAsc1", caller=f"client:web-{visitor}")
+    data = client.get(f"/scenarios?visitor={visitor}").json()
+    silas = data["scenarios"][0]
+    assert silas["attempts"] == 1 and silas["best"] is not None
+    if silas["beaten"]:
+        assert data["suggested"] == "landlord"
+    # A malformed visitor id is ignored, not looked up.
+    assert client.get("/scenarios?visitor=../x").json()["suggested"] == "merchant"
+
+
+def test_a_browser_call_gets_the_scenario_picked_on_the_page(client):
+    form = {"From": "client:web-abc123abc123abcd", "To": "", "CallSid": "CApick", "opponent": "manager"}
+    xml = client.post("/twiml", data=form).text
+    assert params_from(xml)["opponent"] == "manager" and "Anika" in xml
+    # An unknown name falls back to the ladder.
+    form.update(CallSid="CApick2", opponent="dragon")
+    assert params_from(client.post("/twiml", data=form).text)["opponent"] == "merchant"

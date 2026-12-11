@@ -66,6 +66,7 @@ class Opponent:
     spoken_in_hundreds: bool = False
     pressure_style: str = ""
     lesson: str = ""  # which real-life mistake this opponent trains against
+    pitch: str = ""  # one line for the scenario list on the browser page
 
     @property
     def sign(self) -> int:
@@ -149,6 +150,7 @@ MERCHANT = Opponent(
     gauge_end=20,
     sane_max=1000,
     lesson="Anchoring low and making the other side justify their price.",
+    pitch="Haggle a market trader down on an old brass compass.",
 )
 
 LANDLORD = Opponent(
@@ -239,6 +241,7 @@ LANDLORD = Opponent(
         "grudgingly as the tools allow."
     ),
     lesson="Holding your position against age, volume and 'that's the market'.",
+    pitch="Push back on a 300-dollar rent rise at lease renewal.",
 )
 
 MANAGER = Opponent(
@@ -334,6 +337,7 @@ MANAGER = Opponent(
         "tools allow."
     ),
     lesson="Stating your number plainly, without apologising for it.",
+    pitch="Talk a friendly hiring manager up from a low salary offer.",
 )
 
 OPPONENTS: dict[str, Opponent] = {o.id: o for o in (MERCHANT, LANDLORD, MANAGER)}
