@@ -1,0 +1,12 @@
+# Caller memory and scorecards (SQLite). k3s's local-path storage keeps it on
+# the node's disk, so it survives restarts and redeploys.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: voice-agent-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi

@@ -76,7 +76,7 @@ def test_twiml_for_a_new_caller_is_the_merchant(client):
     assert "<ConversationRelay" in xml and 'url="wss://testserver/ws"' in xml
     assert "brass compass" in xml and 'welcomeGreetingInterruptible="none"' in xml
     assert params_from(xml)["opponent"] == "merchant"
-    assert params_from(xml)["token"] == call_token("CA1")
+    assert params_from(xml)["token"] == call_token("CA1", CALLER)
 
 
 def test_connection_without_token_is_ended(client):
@@ -139,6 +139,7 @@ def test_turn_taking_settings_reach_the_twiml_only_when_set(client, monkeypatch)
 def test_page_and_sdk_are_served(client):
     page = client.get("/")
     assert page.status_code == 200 and "The Haggle Line" in page.text
+    assert page.headers["cache-control"] == "no-cache"  # never a stale live view
     script = re.search(r'<script src="([^"]+)"', page.text).group(1)
     assert client.get(script).status_code == 200
     assert client.get("/health").json()["ok"] is True
@@ -234,6 +235,139 @@ def test_a_rambling_model_is_cut_at_a_sentence_end_but_tools_still_run():
     assert spoken.rstrip().endswith(".") and ran == ["tool ran after the cut"]
 
 
+# ------------------------------------------------------------------ security
+def test_token_for_one_caller_cannot_be_replayed_as_another(client):
+    params = params_from(twiml(client, sid="CAspoof", caller=CALLER))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({
+            "type": "setup", "callSid": "CAspoof", "from": "+15559990000",
+            "customParameters": params,
+        }))
+        assert json.loads(ws.receive_text()) == {"type": "end"}
+
+
+@pytest.fixture()
+def signed(client, monkeypatch):
+    monkeypatch.setattr(config, "VALIDATE_TWILIO_SIGNATURE", True)
+    monkeypatch.setattr(config, "TWILIO_AUTH_TOKEN", "test-auth-token")
+    return client
+
+
+def _signature(path, form):
+    from twilio.request_validator import RequestValidator
+
+    return RequestValidator("test-auth-token").compute_signature(f"https://testserver{path}", form)
+
+
+def test_unsigned_webhooks_are_refused(signed):
+    form = {"From": CALLER, "To": "+15550000000", "CallSid": "CAsig"}
+    assert signed.post("/twiml", data=form).status_code == 403
+    assert signed.post("/call-ended", data={"CallSid": "CAsig"}).status_code == 403
+    forged = {"x-twilio-signature": "bm90IGEgc2lnbmF0dXJl"}
+    assert signed.post("/twiml", data=form, headers=forged).status_code == 403
+
+
+def test_signed_webhooks_are_accepted(signed):
+    form = {"From": CALLER, "To": "+15550000000", "CallSid": "CAsig"}
+    response = signed.post("/twiml", data=form, headers={"x-twilio-signature": _signature("/twiml", form)})
+    assert response.status_code == 200 and "<ConversationRelay" in response.text
+    ended = {"CallSid": "CAsig", "SessionStatus": "ended"}
+    response = signed.post("/call-ended", data=ended, headers={"x-twilio-signature": _signature("/call-ended", ended)})
+    assert response.status_code == 200
+
+
+def test_server_will_not_start_with_the_default_secret_key(monkeypatch):
+    monkeypatch.setattr(config, "SECRET_KEY", "change-me")
+    monkeypatch.setattr(config, "LLM_PROVIDER", "anthropic")
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        with TestClient(main.app):
+            pass
+    monkeypatch.setattr(config, "SECRET_KEY", "a-long-random-enough-secret")
+    with TestClient(main.app) as started:
+        assert started.get("/health").status_code == 200
+
+
+# ------------------------------------------------------------- ending a call
+@pytest.fixture()
+def no_speech_wait(monkeypatch):
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr("app.session.speech_pause", no_wait)
+
+
+def test_interrupting_the_closing_line_still_ends_the_call(no_speech_wait):
+    """Seen on a live call: the caller talked over the deal line and the line
+    then sat open in silence, because the cut-off turn never started the wrap-up."""
+    import asyncio
+
+    from app.session import CallSession
+
+    class ClosesThenTalks:
+        timing = {}
+
+        def __init__(self, negotiation):
+            self.negotiation = negotiation
+
+        async def respond(self, _text):
+            self.negotiation.caller_offer(self.negotiation.standing)
+            self.negotiation.answer_deal(True)  # deal
+            yield "Done, it is yours "
+            await asyncio.sleep(10)  # still talking when the caller cuts in
+            yield "and a fine choice."
+
+        def note_interruption(self, _heard):
+            pass
+
+    async def run():
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        call = CallSession(send, Memory(":memory:"), require_token=False)
+        await call.handle({"type": "setup", "callSid": "CAi", "from": "+1555", "customParameters": {}})
+        call.llm = ClosesThenTalks(call.negotiation)
+        await call.handle({"type": "prompt", "voicePrompt": "okay, deal", "last": True})
+        await asyncio.sleep(0.05)
+        await call.handle({"type": "interrupt", "utteranceUntilInterrupt": "Done, it is"})
+        # The caller keeps talking; that must not start another turn.
+        await call.handle({"type": "prompt", "voicePrompt": "great thanks", "last": True})
+        await asyncio.wait_for(call._ending, timeout=2)
+        await call.close()
+        return sent, call
+
+    sent, call = asyncio.run(run())
+    assert sent[-1] == {"type": "end"}
+    assert any(m.get("interruptible") is False for m in sent)  # the parting line
+    assert call.turns == 1 and call.scorecard is not None and call.scorecard.deal
+
+
+def test_time_limit_ends_a_call_even_after_the_round_closed(monkeypatch, no_speech_wait):
+    import asyncio
+
+    from app.session import CallSession
+
+    monkeypatch.setattr(config, "MAX_CALL_SECONDS", 0.05)
+
+    async def run():
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        call = CallSession(send, Memory(":memory:"), require_token=False)
+        await call.handle({"type": "setup", "callSid": "CAt", "from": "+1555", "customParameters": {}})
+        call.negotiation.caller_offer(call.negotiation.standing)
+        call.negotiation.answer_deal(True)  # closed, no wrap-up yet
+        await asyncio.sleep(0.1)
+        await asyncio.wait_for(call._ending, timeout=2)
+        await call.close()
+        return sent
+
+    assert asyncio.run(run())[-1] == {"type": "end"}
+
+
 def test_third_caller_level_is_the_hiring_manager(client):
     from app.engine import Negotiation
     from app.opponents import LANDLORD, MERCHANT
@@ -241,9 +375,50 @@ def test_third_caller_level_is_the_hiring_manager(client):
     for sid, opponent in (("CAm1", MERCHANT), ("CAm2", LANDLORD)):
         won = Negotiation(opponent)
         won.caller_offer(opponent.open_price)
+        won.answer_deal(True)
         main.memory.record(CALLER, sid, won.scorecard(), won.events)
     xml = twiml(client, sid="CAm3")
     assert params_from(xml)["opponent"] == "manager"
     assert "Anika from Brightloop" in xml and 'voice="vClXJXA8GI2rtwhNsOja"' in xml
     replies, _ = play_call(client, ["I can start in two weeks. 118000", "118000", "115000", "ok deal"], sid="CAm3")
     assert main.memory.history(CALLER).rounds == 3
+
+
+# ------------------------------------------------------------ choosing a scenario
+def test_scenarios_are_grouped_with_this_browsers_record(client):
+    visitor = "abc123abc123abce"
+    data = client.get("/scenarios").json()
+    assert [c["id"] for c in data["categories"]] == ["purchase", "rent", "salary"]
+    ids = [[p["id"] for p in c["personas"]] for c in data["categories"]]
+    assert ids == [
+        ["merchant", "car_dealer", "bike_seller"],
+        ["landlord", "property_manager", "room_host"],
+        ["manager", "startup_founder", "hr_director"],
+    ]
+    personas = [p for c in data["categories"] for p in c["personas"]]
+    assert data["suggested"] == "merchant" and all(p["pitch"] for p in personas)
+    play_call(client, ["I can pay cash. 60", "60", "70", "okay deal", "yes"], sid="CAsc1", caller=f"client:web-{visitor}")
+    data = client.get(f"/scenarios?visitor={visitor}").json()
+    silas = data["categories"][0]["personas"][0]
+    assert silas["attempts"] == 1 and silas["best"] is not None
+    if silas["beaten"]:
+        assert data["suggested"] == "landlord"
+    # A malformed visitor id is ignored, not looked up.
+    assert client.get("/scenarios?visitor=../x").json()["suggested"] == "merchant"
+
+
+def test_a_new_persona_answers_in_its_own_voice(client):
+    form = {"From": "client:web-abc123abc123abcd", "To": "", "CallSid": "CAray", "opponent": "car_dealer"}
+    xml = client.post("/twiml", data=form).text
+    assert params_from(xml)["opponent"] == "car_dealer"
+    assert "Ray's Autos" in xml and 'voice="1SM7GgM6IMuvQlz2BwM3"' in xml
+    assert "Civic" in xml  # its own speech-recognition hints
+
+
+def test_a_browser_call_gets_the_scenario_picked_on_the_page(client):
+    form = {"From": "client:web-abc123abc123abcd", "To": "", "CallSid": "CApick", "opponent": "manager"}
+    xml = client.post("/twiml", data=form).text
+    assert params_from(xml)["opponent"] == "manager" and "Anika" in xml
+    # An unknown name falls back to the ladder.
+    form.update(CallSid="CApick2", opponent="dragon")
+    assert params_from(client.post("/twiml", data=form).text)["opponent"] == "merchant"

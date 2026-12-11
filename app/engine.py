@@ -65,6 +65,16 @@ class Negotiation:
         self._reason_bonus = False
         self._moved_since_caller_offer = True
         self._unconfirmed: int | None = None
+        # Caller turns, counted when the call session says one has begun. A
+        # number is only confirmed by the caller saying it in a later turn:
+        # seen with the real model, it sent the same number twice in one turn,
+        # which passed the check without the caller repeating anything.
+        self._turn = 0
+        self._unconfirmed_turn = 0
+        # A price both sides seem to agree on, waiting for the caller's clear
+        # yes. Nothing is agreed until then: speech recognition can turn
+        # "a hundred and ten?" into "A $110." and the model can take it as yes.
+        self.pending_deal: int | None = None
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -121,9 +131,25 @@ class Negotiation:
             return "irritated"
         return "one remark away from ending the conversation"
 
+    def _propose(self, price: int) -> dict[str, Any]:
+        """The opponent would accept this price; the caller must say yes first."""
+        self.pending_deal = price
+        self._log("deal_proposed", price=price)
+        return {
+            "decision": "confirm_deal",
+            "price": price,
+            "instruction": (
+                f"You would accept {price} {self.opp.unit}, but nothing is agreed "
+                "until they say yes. Speech recognition may have misheard their "
+                "number, so in character say the figure back in full and clearly, "
+                "and ask plainly whether you have a deal. Do not say it is done."
+            ),
+        }
+
     def _deal(self, price: int) -> dict[str, Any]:
         self.status = "deal"
         self.final = price
+        self.pending_deal = None
         self._log("deal", price=price)
         return {
             "decision": "deal",
@@ -175,9 +201,30 @@ class Negotiation:
         if not self.is_open:
             return self._closed()
         try:
-            amount = int(round(float(amount)))
+            amount = float(amount)
         except (TypeError, ValueError):
             return self._hold("You did not catch the number. Ask them to repeat it.")
+        amount = self._reread(amount)
+        amount = int(round(amount))
+        if self.pending_deal is not None and amount != self.pending_deal:
+            already = self.events and self.events[-1] == {
+                **self.events[-1], "kind": "deal_declined", "price": self.pending_deal
+            }
+            if not already:  # "No, wait. Ninety." is one decline, not two
+                self._log("deal_declined", price=self.pending_deal)
+            self.pending_deal = None  # a different number: back to haggling
+        if self.pending_deal is not None:
+            if amount == self.pending_deal:
+                # Saying the figure back ("a hundred and ten?") is not a yes.
+                # Only answer_deal(accepted=true) closes a deal.
+                return {
+                    "decision": "confirm_deal",
+                    "price": amount,
+                    "instruction": (
+                        f"They repeated {amount} but did not clearly say yes. "
+                        "Ask them, in character, for a plain yes or no."
+                    ),
+                }
         if amount <= 0:
             return self._hold("That was not a serious number. Ask for a real offer.")
         # Speech recognition mangles numbers ("sixteen seventy" -> "$15.70").
@@ -189,8 +236,10 @@ class Negotiation:
             self.opp.sane_max and amount > self.opp.sane_max
         )
         backwards = self.caller_last is not None and s * amount < s * self.caller_last
-        if (out_of_range or backwards) and self._unconfirmed != amount:
+        same_turn = self._turn > 0 and self._unconfirmed_turn == self._turn
+        if (out_of_range or backwards) and (self._unconfirmed != amount or same_turn):
             self._unconfirmed = amount
+            self._unconfirmed_turn = self._turn
             self._log("confirm_number", amount=amount)
             return {
                 "decision": "confirm",
@@ -219,7 +268,7 @@ class Negotiation:
         offer, standing, limit = s * amount, s * self.standing, s * self.limit
         span = max(s * self.opp.open_price - limit, 1)
         if offer >= standing:
-            return self._deal(self.standing)
+            return self._propose(self.standing)
 
         if offer >= limit:
             # A timid number, nearer the opponent's figure than their limit, is
@@ -230,7 +279,7 @@ class Negotiation:
             # number is accepted only if the caller has done something new.
             earned = self.concessions >= 3 and self._fresh_move
             if timid or close_enough or earned:
-                return self._deal(amount)
+                return self._propose(amount)
             nxt = max(s * self._next_standing(), offer)
             if nxt >= standing:
                 return self._hold(
@@ -238,7 +287,7 @@ class Negotiation:
                     f"{self._noun}, and hint that the number is not the only thing you care about."
                 )
             if nxt - offer <= 0.05 * span:
-                return self._deal(amount)
+                return self._propose(amount)
             self._concede_to(s * nxt)
             return self._counter("Their number is in range. Make them work for the rest.")
 
@@ -258,6 +307,31 @@ class Negotiation:
             )
         self._concede_to(s * nxt)
         return self._counter("Their number is too far from yours to accept.")
+
+    def begin_turn(self) -> None:
+        """The caller has spoken again (called by the session, once a turn)."""
+        self._turn += 1
+
+    def _reread(self, amount: float) -> float:
+        """Scale back up a price that speech recognition shrank.
+
+        "Fifteen hundred" often arrives as 15, "$15.70" as 15.7 and "sixteen
+        fifty" as 165. For an opponent whose prices are said in hundreds, a
+        number that fits the range only once multiplied by 100 or 10 is taken
+        as that, and logged so the live view can say so.
+        """
+        opp = self.opp
+        if not opp.spoken_in_hundreds or amount <= 0 or amount >= opp.sane_min:
+            return amount
+        fits = [
+            amount * factor
+            for factor in (100, 10)
+            if opp.sane_min <= amount * factor <= opp.open_price * 1.25
+        ]
+        if len(fits) != 1:
+            return amount
+        self._log("reread_number", heard=amount, amount=int(round(fits[0])))
+        return fits[0]
 
     def note_move(
         self, move: str, trade_id: str | None = None, quote: str | None = None
@@ -302,6 +376,7 @@ class Negotiation:
                     "That offer does nothing for you. Say so, in character."
                 )
             self.traded.append(interest.id)
+            self.pending_deal = None  # the price is about to change
             if interest.id not in self.discovered:
                 self.discovered.append(interest.id)
             self._log("trade", interest=interest.id, value=interest.value)
@@ -353,16 +428,67 @@ class Negotiation:
             return self._walk_out()
         return self._hold("They were rude. Turn colder.")
 
+    def answer_deal(self, accepted: bool, amount: float | None = None) -> dict[str, Any]:
+        """The caller answered "do we have a deal?".
+
+        `amount` is any figure they said with their answer. Seen on a live
+        call: 120k was misheard as 100000, the character proposed 100000, and
+        the caller's reply was taken as a yes. A yes with a different figure
+        is not a yes to this deal: it is a new number.
+        """
+        if not self.is_open:
+            return self._closed()
+        if self.pending_deal is None:
+            if amount is not None:
+                return self.caller_offer(amount)
+            return self._hold(
+                "No deal is waiting for an answer. Respond to what they said."
+            )
+        if amount is not None:
+            try:
+                said = int(round(self._reread(float(amount))))
+            except (TypeError, ValueError):
+                said = None
+            if said is not None and said != self.pending_deal:
+                return self.caller_offer(said)  # declines the proposal, then haggles
+        if accepted:
+            return self._deal(self.pending_deal)
+        # Not a yes. The offer stays on the table, so a yes later still
+        # closes it; a new number from either side replaces it.
+        price = self.pending_deal
+        self._log("deal_declined", price=price)
+        return self._hold(
+            f"They have not agreed to {price}. Nothing is settled, but your "
+            f"offer of {price} still stands. Ask, in character, what they want to do."
+        )
+
+    def ask_to_repeat(self) -> dict[str, Any]:
+        """The caller's words did not make sense; nothing is assumed from them."""
+        if not self.is_open:
+            return self._closed()
+        self._log("unclear")
+        return {
+            "decision": "unclear",
+            "your_price": self.standing,
+            "instruction": (
+                "You could not make sense of what they said, so nothing has "
+                "changed. Ask them, in character and briefly, to say it again. "
+                "Do not guess at a number."
+            ),
+        }
+
     def end_call(self, reason: str = "caller_left") -> dict[str, Any]:
         """The caller is leaving without a deal, or said goodbye."""
         if self.is_open:
             self.status = "no_deal"
             self.end_reason = reason
+            self.pending_deal = None
             self._log("ended", reason=reason)
         return self._closed()
 
     def _walk_out(self) -> dict[str, Any]:
         self.status = "no_deal"
+        self.pending_deal = None
         self.end_reason = "opponent_walked_out"
         self._log("ended", reason=self.end_reason)
         return {
@@ -379,6 +505,16 @@ class Negotiation:
             result = self.note_move(
                 str(args.get("move", "")), args.get("trade_id"), args.get("quote")
             )
+        elif name == "answer_deal":
+            accepted = args.get("accepted")
+            if not isinstance(accepted, bool):
+                return {
+                    "decision": "error",
+                    "instruction": "answer_deal needs accepted set to true or false.",
+                }
+            result = self.answer_deal(accepted, args.get("amount"))
+        elif name == "ask_to_repeat":
+            result = self.ask_to_repeat()
         elif name == "end_call":
             result = self.end_call(str(args.get("reason", "caller_left")))
         elif name == "no_move":
@@ -401,12 +537,42 @@ class Negotiation:
             )
         return result
 
+    def snapshot(self) -> dict[str, Any]:
+        """What the live view on the browser page may show while the round is open.
+
+        Never the limit or the floor: those are revealed only after the round,
+        in the scorecard, so the page cannot be used to cheat.
+        """
+        opp = self.opp
+        return {
+            "opponent": opp.name,
+            "title": opp.title,
+            "unit": opp.unit,
+            "open": opp.open_price,
+            "gauge_end": opp.gauge_end,
+            "direction": opp.direction,
+            "noun": self._noun,
+            "price": self.standing,
+            "your_offer": self.caller_last,
+            "mood": max(0, min(100, self.mood)),
+            "mood_word": self._mood_word(),
+            "interests_found": len(set(self.discovered) | set(self.traded)),
+            "interests_total": len(opp.interests),
+            "status": self.status,
+            "final": self.final,
+            "pending_deal": self.pending_deal,
+        }
+
     def state_line(self) -> str:
         """A one-line reminder sent with every caller turn."""
         last = "none yet" if self.caller_last is None else str(self.caller_last)
+        waiting = (
+            f"; you asked if they agree to {self.pending_deal}, waiting for their yes or no"
+            if self.pending_deal is not None else ""
+        )
         return (
             f"[state: your {self._noun} {self.standing} {self.opp.unit}; caller's last "
-            f"number {last}; your mood: {self._mood_word()}]"
+            f"number {last}; your mood: {self._mood_word()}{waiting}]"
         )
 
     def tool_specs(self) -> list[dict[str, Any]]:
@@ -416,10 +582,10 @@ class Negotiation:
             {
                 "name": "caller_offer",
                 "description": (
-                    "Call whenever the caller names a price or agrees to your "
-                    "price. The result tells you whether there is a deal or "
-                    "what your price is now. You may never state a price that "
-                    "did not come from a tool result."
+                    "Call whenever the caller clearly names a price or agrees to "
+                    "your price. The result tells you whether you would take it "
+                    "or what your price is now. You may never state a price "
+                    "that did not come from a tool result."
                 ),
                 "parameters": {
                     "type": "object",
@@ -470,11 +636,42 @@ class Negotiation:
                 "name": "no_move",
                 "description": (
                     "Call when nothing the caller said changes the negotiation: "
-                    "small talk, an unfinished sentence, a request to repeat, a "
-                    "question about a condition they have not committed to, or "
-                    "a number you could not make out."
+                    "small talk, an unfinished sentence, a request to repeat, or "
+                    "a question about a condition they have not committed to."
                 ),
                 "parameters": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "ask_to_repeat",
+                "description": (
+                    "Call when any part of the caller's words, as transcribed, "
+                    "makes no sense, or you cannot tell what number or answer "
+                    "they mean. Speech recognition garbles words, so a sentence "
+                    "with nonsense in it is unreliable even if it contains a "
+                    "number: ask, never guess."
+                ),
+                "parameters": {"type": "object", "properties": {}},
+            },
+            {
+                "name": "answer_deal",
+                "description": (
+                    "Call only right after you asked whether you have a deal. "
+                    "accepted=true only for a clear yes ('yes', 'deal', 'done', "
+                    "'agreed'). A no, a hesitation, a question, or repeating the "
+                    "number back as a question is accepted=false. If they said "
+                    "any figure in their answer, pass it as amount, in full."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "accepted": {"type": "boolean"},
+                        "amount": {
+                            "type": "number",
+                            "description": f"Any figure they said in their answer, in {self.opp.unit}. Leave it out if they said none.",
+                        },
+                    },
+                    "required": ["accepted"],
+                },
             },
             {
                 "name": "end_call",

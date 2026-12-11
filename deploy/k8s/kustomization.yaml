@@ -1,0 +1,17 @@
+# Synced by Argo CD (deploy/argocd/voice-agent.yaml) into the voice-agent namespace.
+# The Secret "voice-agent-env" is created by hand on the VM (see deploy/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: voice-agent
+
+resources:
+- pvc.yaml
+- deployment.yaml
+- service.yaml
+- ingress.yaml
+
+# CI (.github/workflows/deploy.yml) rewrites newName/newTag on every push to main.
+images:
+- name: voice-agent
+  newName: ghcr.io/sudokeyhq/voice-agent/voice-agent
+  newTag: latest

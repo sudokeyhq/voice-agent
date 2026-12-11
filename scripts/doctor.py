@@ -67,10 +67,16 @@ def main() -> int:
             print("               python -m scripts.twilio_setup YOUR-NGROK-HOST")
 
     print("\nSafety")
-    if config.SECRET_KEY == "change-me":
-        print(f"{NOTE}SECRET_KEY is still the default. Set it to any long random text before going public.")
-    else:
-        check("SECRET_KEY changed from the default", True)
+    problems += not check(
+        "SECRET_KEY is long and not the default",
+        not config.weak_secret_key(),
+        'The server will not start without one. Make one with: python -c "import secrets; print(secrets.token_urlsafe(32))"',
+    )
+    problems += not check(
+        "Twilio signature checks are on",
+        config.VALIDATE_TWILIO_SIGNATURE and bool(config.TWILIO_AUTH_TOKEN),
+        "Set TWILIO_AUTH_TOKEN and remove VALIDATE_TWILIO_SIGNATURE=false from .env.",
+    )
 
     if "--online" in sys.argv and account and token:
         print("\nAsking Twilio")

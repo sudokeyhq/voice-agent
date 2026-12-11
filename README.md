@@ -21,15 +21,26 @@ Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
 
 ## The cast
 
+On the phone, the line walks you up a ladder of three headline characters:
+
 | Level | Opponent | The negotiation | The mistake it trains against |
 |---|---|---|---|
 | 1 | **Silas**, a market trader | A brass compass, opening at 120 dollars | Accepting the first price |
 | 2 | **Mr. Russo**, a New York landlord | Rent going from 1,500 to 1,800 a month | Folding to age, volume and "that's the market" |
 | 3 | **Anika**, a hiring manager | A job offer at 95,000 dollars a year | Apologising for your own number |
 
-Each has a hidden limit and two things they want besides money. The first
-two want a high number and the caller a low one; with Anika it is the other
-way round, and the same engine handles both.
+In the browser you pick who answers. There are three kinds of negotiation,
+each with three people, each in their own voice:
+
+| Product purchase | Rent agreement | Salary negotiation |
+|---|---|---|
+| **Silas**, market trader: a brass compass at 120 | **Mr. Russo**, old-school landlord: renewal at 1,800 | **Anika**, friendly hiring manager: 95,000 |
+| **Ray**, used-car dealer: a 2016 Civic at 9,500 | **Grant**, polished British property manager: a new lease at 2,400 | **Rohan**, startup founder who pitches passion: 70,000 |
+| **Jess**, moving away on Saturday: a road bike at 650 | **Maya**, homeowner with a spare room and a cat: 1,100 | **Diane**, by-the-book HR director: 78,000 |
+
+Each has a hidden limit and two things they want besides money. Sellers and
+landlords want a high number and the caller a low one; with employers it is
+the other way round, and the same engine handles both.
 
 ## The idea: the model plays the character, the server owns the truth
 
@@ -110,6 +121,12 @@ The page at `/` places the same call from a browser, using Twilio's Voice
 JavaScript SDK (WebRTC). It costs less than a phone call, needs no
 international dialling, and shows the scorecard on the page.
 
+While you talk, the page shows the negotiation live, streamed from the engine
+over Server-Sent Events (`/live`): a gauge with the opponent's price and your
+last offer, the opponent's mood, and a banner each time you uncover a hidden
+interest. The opponent's limit stays hidden until the round ends; then the
+gauge marks the best price anyone could have reached.
+
 ```bash
 python -m scripts.twilio_setup YOUR-NGROK-HOST
 ```
@@ -127,7 +144,13 @@ The page is public, so it is guarded: tokens last ten minutes, each visitor
 address is limited to `WEB_CALLS_PER_HOUR`, and setting `WEB_ACCESS_CODE`
 makes the page ask for a code first.
 
-### 4. Scorecard texts
+### 4. On a server
+
+Pushes to `main` are tested, built into an image on ghcr.io and rolled out by
+Argo CD to k3s at https://voice-agent.product.sudokey.in, the same way as
+sudokeyhq/workflow. See [deploy/README.md](deploy/README.md).
+
+### 5. Scorecard texts
 
 Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `SMS_ENABLED=true`. The text
 is sent from the number that was called. Until then the scorecard is printed
@@ -147,6 +170,10 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
   second speaks knowing the engine's answer. An earlier version let the
   character react before the tool ran; it was faster to the first word but
   produced lines the engine then contradicted.
+- **Prompt caching.** The tools and system prompt (about 2,400 tokens) are
+  cached, and so is the conversation so far. From the second model call on,
+  nearly all input tokens are cache reads; the turn log shows `cache_read`,
+  `cache_write` and `uncached` tokens for each model call.
 - **Model choice.** `ANTHROPIC_MODEL` defaults to Claude Haiku, the fastest
   Claude model. With Gemini, `GEMINI_THINKING_LEVEL` trades reasoning time
   for a faster first word.
@@ -161,7 +188,7 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
 pytest
 ```
 
-61 tests: the engine's guarantees, a full call over a real WebSocket using the
+100 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
@@ -173,9 +200,10 @@ against fake clients.
 | `app/engine.py` | Negotiation rules, tools, scorecard |
 | `app/llm.py` | System prompt, Claude and Gemini adapters, mock model |
 | `app/session.py` | One phone call: turns, interruptions, wrap-up |
+| `app/live.py` | Live view: pushes each call's state and moments to the page |
 | `app/memory.py` | Who has called before and who they face next |
 | `app/sms.py` | Scorecard text |
-| `app/main.py` | FastAPI: `/twiml`, `/ws`, `/call-ended`, `/token`, `/scorecard` |
+| `app/main.py` | FastAPI: `/twiml`, `/ws`, `/call-ended`, `/token`, `/scorecard`, `/live` |
 | `static/index.html` | Browser calling page |
 | `scripts/text_chat.py` | Negotiate in the terminal |
 | `scripts/twilio_setup.py` | Configure your Twilio number, TwiML App and API key |
@@ -183,16 +211,19 @@ against fake clients.
 ## Safeguards
 
 - Caller numbers are stored only as keyed hashes.
-- The WebSocket accepts a call only with a token issued by `/twiml`.
-- Optional Twilio signature validation (`VALIDATE_TWILIO_SIGNATURE=true`).
+- The WebSocket accepts a call only with a token issued by `/twiml` for that call and that caller.
+- Twilio signature validation on every webhook, on by default once `TWILIO_AUTH_TOKEN` is set.
+- The server will not start with the default or a short `SECRET_KEY`.
 - Calls end after `MAX_CALL_SECONDS` or `MAX_TURNS`, to protect credits.
 - Browser calls need a ten-minute token, are rate-limited per address, and can require an access code.
 - Secrets live in `.env`, which is git-ignored.
 
 ## Adding an opponent
 
-Add an `Opponent` to `app/opponents.py` with a level, prices, interests and
-lines. The engine, memory and scorecard pick it up without other changes.
+Add an `Opponent` to `app/opponents.py` with a category, prices, interests,
+lines and a voice, and list it in `ALL_PERSONAS`. The engine, memory,
+scorecard and browser page pick it up without other changes;
+`test_every_persona_is_playable` checks its numbers hang together.
 
 ## Licence
 
