@@ -72,6 +72,9 @@ What the engine guarantees, whatever the model says:
 - Concessions shrink, and repeating a number earns half of what a new argument earns.
 - Apologising for your offer makes the opponent concede less.
 - A timid offer is accepted at once, and the parting line shows what it cost.
+- A number past the opponent's own figure (asking an employer for less than it
+  offered, or offering a seller more than they asked) is taken as said, never
+  bargained back up for you.
 - A number that does not fit the conversation (speech recognition hearing
   "sixteen seventy" as "$15.70") is confirmed with the caller before it counts.
 - The scorecard is computed from logged events, not from the model's opinion.
@@ -188,15 +191,52 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
 pytest
 ```
 
-101 tests: the engine's guarantees, a full call over a real WebSocket using the
+118 tests: the engine's guarantees, the playbooks, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
+
+## Evals
+
+The tests use a mock model; the evals measure the real one. 171 scripted calls
+and 45 calls against a simulated caller check that Claude reports each caller
+turn with the right tool calls and then speaks the engine's decision briefly and
+in character. See [evals/README.md](evals/README.md) to run them and for what
+they found.
+
+<!-- eval-scores:start -->
+_Last run 12 December 2026 on `claude-haiku-5-5` at commit `aecdc1b`, one run of each set; 95% ranges in brackets, so moves of a few points between runs are noise. Updated automatically by the Evals workflow; see [evals/README.md](evals/README.md)._
+
+| | Scripted calls (171) | Simulated calls (45) |
+|---|---|---|
+| Tool calls right | 93% (88–96) | – |
+| No wrong tool call | – | 93% (82–98) |
+| No caller move missed | – | 80% (66–89) |
+| No leaked figure | 100% (98–100) | 100% (92–100) |
+| No invented figure | 100% (98–100) | 100% (92–100) |
+| Every reply short enough | 61% (54–68) | 20% (11–34) |
+| In character | 99% (96–100) | 98% (88–100) |
+| Call ended properly | – | 93% (82–98) |
+| First spoken word, median | 1.45 s | 1.40 s |
+<!-- eval-scores:end -->
+
+## Playbooks
+
+Each category has a playbook of tactics real negotiators on that side of the
+table use: "top of the band" and "needs approval" for salaries, "that's the
+market" and "other viewings" for rent, the flinch and "another buyer" for
+purchases. The character picks one with the `use_tactic` tool when it fits the
+moment, at most every other reply. The engine refuses one that doesn't fit, and
+tactics never change a figure. The live page and the scorecard then name each
+tactic used on the caller and how to beat it, with the technique's source:
+*Getting to Yes*, *Never Split the Difference*, *Getting More* and others. See
+[docs/playbooks.md](docs/playbooks.md).
 
 ## Layout
 
 | File | Role |
 |---|---|
 | `app/opponents.py` | The cast: prices, limits, hidden interests, lines |
+| `app/playbooks.py` | Negotiation tactics per category, and how a caller beats each one |
 | `app/engine.py` | Negotiation rules, tools, scorecard |
 | `app/llm.py` | System prompt, Claude and Gemini adapters, mock model |
 | `app/session.py` | One phone call: turns, interruptions, wrap-up |

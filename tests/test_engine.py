@@ -442,3 +442,33 @@ def test_every_persona_is_playable(opp):
 def test_phone_ladder_keeps_one_headliner_per_group():
     assert [o.id for o in LADDER] == ["merchant", "landlord", "manager"]
     assert [o.category for o in LADDER] == [c[0] for c in CATEGORIES]
+
+
+# ------------------------------------------------------------ going past their figure
+@pytest.mark.parametrize("opp_id, amount", [("manager", 80000), ("hr_director", 60000), ("merchant", 150)])
+def test_a_number_past_their_own_figure_is_taken_as_said(opp_id, amount):
+    """Asking an employer for less than it offered (or offering a seller more
+    than they asked) is a gift: the opponent takes it, and does not bargain
+    the caller back up."""
+    from app.opponents import OPPONENTS
+
+    opp = OPPONENTS[opp_id]
+    n = Negotiation(opp)
+    n.begin_turn()
+    result = n.caller_offer(amount)
+    assert result["decision"] == "confirm_deal" and result["price"] == amount
+    assert str(opp.open_price) in result["instruction"] and "never improve" in result["instruction"].lower()
+    assert n.standing == opp.open_price  # no counter towards the caller
+    n.begin_turn()
+    n.answer_deal(True)
+    assert n.status == "deal" and n.final == amount
+    card = n.scorecard()
+    assert "Never" in card.tip and card.total <= 10
+    assert f"was {opp.open_price}" in n.epilogue()
+
+
+def test_matching_their_figure_still_just_agrees_to_it():
+    n = Negotiation(MERCHANT)
+    n.begin_turn()
+    assert n.caller_offer(MERCHANT.open_price)["price"] == MERCHANT.open_price
+    assert not n.past_their_figure

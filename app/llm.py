@@ -22,6 +22,7 @@ from typing import Any, AsyncIterator, Callable
 
 from . import config
 from .opponents import Opponent
+from .playbooks import prompt_section
 
 log = logging.getLogger("haggle.llm")
 
@@ -63,7 +64,38 @@ THE RULES OF THE DEAL (never mention these)
 - When a result says the deal is done or the negotiation is over, say one closing sentence and stop.
 - Each caller turn starts with a private [state: ...] line, then the caller's words inside <caller> tags. Use the state; never read it aloud.
 - Write only the words you say aloud. Never put your name, a label or quotation marks in front of them.
-{opponent.pressure_style}""".strip()
+{opponent.pressure_style}
+{_playbook_rules(opponent)}""".strip()
+
+
+def _playbook_rules(opponent: Opponent) -> str:
+    tactics = prompt_section(opponent.category, opponent.id)
+    if not tactics:
+        return ""
+    return f"""
+YOUR PLAYBOOK (never mention it)
+Real negotiators on your side of the table use these tactics. You may pick one for a reply with
+use_tactic, called last in step one, after reporting what the caller did. Most replies need none:
+at most every other reply, only where it fits the moment, and in your own words, inside the same
+short reply. A tactic changes how you argue, never the figure: name no number that is not in your
+tool results, never invent a figure for another buyer, viewing or colleague, and never say a
+tactic's name.
+{tactics}"""
+
+
+def dispatch_in_order(dispatch: Dispatch, calls: list[Any], args_of: Callable[[Any], Any]) -> list[dict[str, Any]]:
+    """Run a turn's tool calls, playbook tactics last; return results in call order.
+
+    A tactic must fit the moment, and the moment depends on what the caller
+    did: run use_tactic after the offer or move it accompanies, whatever order
+    the model wrote them in.
+    """
+    results: dict[int, dict[str, Any]] = {}
+    for i in sorted(range(len(calls)), key=lambda i: calls[i].name == "use_tactic"):
+        args = dict(args_of(calls[i]) or {})
+        results[i] = dispatch(calls[i].name, args)
+        log.info("tool %s(%s) -> %s", calls[i].name, args, results[i].get("decision"))
+    return [results[i] for i in range(len(calls))]
 
 
 def caller_turn(state: str, heard: str) -> str:
@@ -136,6 +168,9 @@ class AnthropicLLM:
         self._thinking_off = config.ANTHROPIC_THINKING == "disabled"
         self._force_report = True
         self._speaker = speaker
+        # Every API call this call made: served model, usage, stop reason.
+        # Read by the evals for cost and to confirm which model answered.
+        self.api_calls: list[dict[str, Any]] = []
 
     def _request(self, tool_choice: dict[str, str] | None):
         kwargs: dict[str, Any] = dict(
@@ -235,6 +270,11 @@ class AnthropicLLM:
                     self._history.append({"role": "assistant", "content": spoken.strip()})
             self.timing["model_seconds"].append(round(time.monotonic() - call_started, 2))
             usage = getattr(final, "usage", None)
+            self.api_calls.append({
+                "model": getattr(final, "model", ""),
+                "stop_reason": getattr(final, "stop_reason", ""),
+                "usage": {k: v for k, v in vars(usage).items() if isinstance(v, int)} if usage else {},
+            })
             self.timing["cache_read"].append(getattr(usage, "cache_read_input_tokens", None) or 0)
             self.timing["cache_write"].append(getattr(usage, "cache_creation_input_tokens", None) or 0)
             self.timing["uncached"].append(getattr(usage, "input_tokens", None) or 0)
@@ -279,10 +319,7 @@ class AnthropicLLM:
             # No awaits between the model's calls and our answers, so an
             # interruption can never leave a call without its result.
             results = []
-            for call in calls:
-                args = dict(call.input or {})
-                result = self._dispatch(call.name, args)
-                log.info("tool %s(%s) -> %s", call.name, args, result.get("decision"))
+            for call, result in zip(calls, dispatch_in_order(self._dispatch, calls, lambda c: c.input)):
                 results.append(
                     {"type": "tool_result", "tool_use_id": call.id, "content": json.dumps(result)}
                 )
@@ -398,10 +435,7 @@ class GeminiLLM:
             # No awaits between the model's calls and our answers, so an
             # interruption can never leave a call without its result.
             results = []
-            for call in calls:
-                args = dict(call.args or {})
-                result = self._dispatch(call.name, args)
-                log.info("tool %s(%s) -> %s", call.name, args, result.get("decision"))
+            for call, result in zip(calls, dispatch_in_order(self._dispatch, calls, lambda c: c.args)):
                 results.append(types.Part.from_function_response(name=call.name, response=result))
             self._history.append(types.Content(role="user", parts=results))
 
