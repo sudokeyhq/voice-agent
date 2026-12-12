@@ -83,6 +83,12 @@ class Negotiation:
         self._tactic_turn = -1  # the caller turn the last tactic was used on
         self._turn_start = 0  # index into events where this caller turn began
         self._last_decision: tuple[int, str, bool] = (0, "", False)  # turn, decision, final
+        # Every result in one caller turn must agree. The figure the latest
+        # result named, and the turn a deal was last proposed in.
+        self._turn_figure: int | None = None
+        self._proposed_turn = -1
+        # The caller's last number was just agreeing to ours, not a figure of their own.
+        self._caller_took_ours = False
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -142,6 +148,7 @@ class Negotiation:
     def _propose(self, price: int, note: str = "") -> dict[str, Any]:
         """The opponent would accept this price; the caller must say yes first."""
         self.pending_deal = price
+        self._proposed_turn = self._turn
         self._log("deal_proposed", price=price)
         return {
             "decision": "confirm_deal",
@@ -188,8 +195,45 @@ class Negotiation:
             ),
         }
 
+    def _reaches_caller(self, price: int) -> bool:
+        """Would this figure be as good for the caller as the number they asked for, or better?
+
+        Only a figure of the caller's own counts: a caller who just agreed to our
+        price and then offers a trade still earns a better price for it.
+        """
+        return (
+            self.caller_last is not None
+            and not self._caller_took_ours
+            and self._s * price <= self._s * self.caller_last
+        )
+
+    def _meet_caller(self, note: str) -> dict[str, Any]:
+        """Settle at the caller's own number: never give them more than they asked."""
+        price = self.caller_last
+        self._concede_to(price)
+        return self._propose(price, (
+            f"{note} Their own {self._noun} of {price} now works for you. Never offer "
+            "more than they asked for."
+        ))
+
+    def _proposed_now(self) -> bool:
+        """A deal was proposed earlier in this same turn and still waits for a yes."""
+        return self.pending_deal is not None and self._proposed_turn == self._turn
+
     def _hold(self, note: str) -> dict[str, Any]:
         self._last_decision = (self._turn, "hold", False)
+        if self._proposed_now():
+            # Seen in the evals: "would take 600" then "unchanged at 650" in one
+            # turn, and the character read the contradiction aloud.
+            return {
+                "decision": "hold",
+                "your_price": self.pending_deal,
+                "mood": self._mood_word(),
+                "instruction": (
+                    f"You are still ready to agree at {self.pending_deal} {self.opp.unit}, "
+                    f"waiting for their plain yes. {note}"
+                ),
+            }
         return {
             "decision": "hold",
             "your_price": self.standing,
@@ -273,6 +317,7 @@ class Negotiation:
             self.first_offer = amount
         self._log("caller_offer", amount=amount, standing=self.standing)
         self.caller_last = amount
+        self._caller_took_ours = amount == self.standing
         self._moved_since_caller_offer = False
 
         # From here on, larger is better for the opponent whichever way round.
@@ -334,9 +379,14 @@ class Negotiation:
         """The caller has spoken again (called by the session, once a turn)."""
         self._turn += 1
         self._turn_start = len(self.events)
+        self._turn_figure = None
 
     def moments(self) -> set[str]:
         """Where the negotiation stands this turn, for choosing a playbook tactic."""
+        if self._proposed_now():
+            # Agreeing to a figure: no time to argue for another one. Seen in the
+            # evals: "top of the band" in the same breath as accepting 82k.
+            return {"closing"} | ({"time_short"} if self.time_short else set())
         found: set[str] = set()
         this_turn = [e["kind"] for e in self.events[self._turn_start:]]
         offers = sum(1 for e in self.events if e["kind"] == "caller_offer")
@@ -459,7 +509,6 @@ class Negotiation:
                     "That offer does nothing for you. Say so, in character."
                 )
             self.traded.append(interest.id)
-            self.pending_deal = None  # the price is about to change
             if interest.id not in self.discovered:
                 self.discovered.append(interest.id)
             self._log("trade", interest=interest.id, value=interest.value)
@@ -467,8 +516,14 @@ class Negotiation:
             if self._s * target < self._s * self.limit:
                 target = self.limit
             self._fresh_move = True
-            self._concede_to(target)
             self.mood = min(100, self.mood + 10)
+            if self._reaches_caller(target):
+                # Seen in the evals: asked 85k with a condition, offered 88k back.
+                return self._meet_caller(
+                    f"They offered {interest.trade}, which you value. Accept that condition gladly."
+                )
+            self.pending_deal = None  # the price is about to change
+            self._concede_to(target)
             return self._counter(
                 f"They offered {interest.trade}, which you value. Accept that "
                 f"condition gladly and give this better {self._noun} in exchange."
@@ -485,9 +540,15 @@ class Negotiation:
 
         if move == "threatened_walk_away":
             self.walk_threats += 1
-            if self.walk_threats == 1 and self.standing > self.limit:
+            if self._proposed_now():
+                # Already agreeing to their figure: nothing to call them back for.
+                return self._hold("They threaten to leave, but you have just agreed to their number.")
+            if self.walk_threats == 1 and self._s * self.standing > self._s * self.limit:
                 self._fresh_move = True
-                self._concede_to(self._next_standing())
+                nxt = self._next_standing()
+                if self._reaches_caller(nxt):
+                    return self._meet_caller("They are about to leave.")
+                self._concede_to(nxt)
                 return self._counter("Call them back before they leave.")
             return self._hold(
                 "You have heard this threat already. Let them go if they wish."
@@ -609,7 +670,9 @@ class Negotiation:
         elif name == "use_tactic":
             result = self.use_tactic(str(args.get("tactic", "")))
         elif name == "no_move":
-            result = self._closed() if not self.is_open else {
+            result = self._closed() if not self.is_open else self._hold(
+                "Answer what they said, in character."
+            ) if self._proposed_now() else {
                 "decision": "chat",
                 "your_price": self.standing,
                 "mood": self._mood_word(),
@@ -621,6 +684,14 @@ class Negotiation:
         else:
             return {"decision": "error", "instruction": f"No such tool: {name}."}
         if result.get("decision") != "error":
+            named = result.get("price", result.get("your_price"))
+            if named is not None:
+                if self._turn_figure is not None and named != self._turn_figure:
+                    result["instruction"] = (
+                        f"{result.get('instruction', '')} This replaces the {self._turn_figure} "
+                        f"in your earlier result this turn: say only {named}."
+                    ).strip()
+                self._turn_figure = named
             # Repeated next to every result, where the model heeds it most.
             result["how_to_say_it"] = (
                 "One sentence, 18 words at most, in character. Do not repeat "
