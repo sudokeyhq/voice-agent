@@ -136,6 +136,9 @@ class AnthropicLLM:
         self._thinking_off = config.ANTHROPIC_THINKING == "disabled"
         self._force_report = True
         self._speaker = speaker
+        # Every API call this call made: served model, usage, stop reason.
+        # Read by the evals for cost and to confirm which model answered.
+        self.api_calls: list[dict[str, Any]] = []
 
     def _request(self, tool_choice: dict[str, str] | None):
         kwargs: dict[str, Any] = dict(
@@ -235,6 +238,11 @@ class AnthropicLLM:
                     self._history.append({"role": "assistant", "content": spoken.strip()})
             self.timing["model_seconds"].append(round(time.monotonic() - call_started, 2))
             usage = getattr(final, "usage", None)
+            self.api_calls.append({
+                "model": getattr(final, "model", ""),
+                "stop_reason": getattr(final, "stop_reason", ""),
+                "usage": {k: v for k, v in vars(usage).items() if isinstance(v, int)} if usage else {},
+            })
             self.timing["cache_read"].append(getattr(usage, "cache_read_input_tokens", None) or 0)
             self.timing["cache_write"].append(getattr(usage, "cache_creation_input_tokens", None) or 0)
             self.timing["uncached"].append(getattr(usage, "input_tokens", None) or 0)
