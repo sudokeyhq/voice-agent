@@ -1,0 +1,85 @@
+name: Evals
+
+# Runs the evals against the real Claude model and writes the scores into the
+# README's eval block. About $1.50 and 5 minutes a run, so it runs only when
+# something the scores depend on changes, or by hand from the Actions tab.
+#
+# Needs the repository secret ANTHROPIC_API_KEY. Without it the job is skipped.
+on:
+  push:
+    branches: [main]
+    paths:
+      - app/llm.py
+      - app/engine.py
+      - app/opponents.py
+      - app/session.py
+      - app/config.py
+      - evals/*.py
+      - evals/harness.sha
+      - requirements.txt
+      - .github/workflows/evals.yml
+  workflow_dispatch:
+
+concurrency:
+  # A newer push makes an older run's scores stale: cancel it.
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # commit the updated README
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      LLM_PROVIDER: anthropic
+      HAGGLE_DOTENV: "0"
+    steps:
+      - name: Skip without an API key
+        if: env.ANTHROPIC_API_KEY == ''
+        run: echo "::notice::ANTHROPIC_API_KEY is not set; skipping the evals."
+
+      - uses: actions/checkout@v4
+        if: env.ANTHROPIC_API_KEY != ''
+
+      - uses: actions/setup-python@v5
+        if: env.ANTHROPIC_API_KEY != ''
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - if: env.ANTHROPIC_API_KEY != ''
+        run: pip install -r requirements-dev.txt
+
+      - name: Scripted calls
+        if: env.ANTHROPIC_API_KEY != ''
+        run: python -m evals.run scripted
+
+      - name: Simulated calls
+        if: env.ANTHROPIC_API_KEY != ''
+        run: python -m evals.run sim
+
+      - name: Write the scores into the README
+        if: env.ANTHROPIC_API_KEY != ''
+        run: python -m evals.scores
+
+      - name: Keep the transcripts
+        if: always() && env.ANTHROPIC_API_KEY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: .claude/hillclimb/
+          include-hidden-files: true
+          retention-days: 30
+
+      - name: Commit the scores
+        if: env.ANTHROPIC_API_KEY != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "evals: update scores" || exit 0
+          git pull --rebase origin main
+          git push origin HEAD:main

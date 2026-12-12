@@ -346,23 +346,28 @@ def harness_sha() -> str:
     return h.hexdigest()
 
 
+APPROVED = Path("evals/harness.sha")  # committed, so re-approving shows up in review
+
+
 def ensure_state(flow: Path, kind: str, approve: bool) -> None:
-    path = flow / "_state.json"
-    state = json.loads(path.read_text()) if path.exists() else {}
-    # The metric list belongs to the harness: keep it in step with the code.
-    state.update({"flow": flow.name, "metrics": METRICS[kind], "perf_fields": PERF,
-                  "harness_paths": HARNESS})
     if approve:
-        state["harness_sha"] = harness_sha()
-        flow.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(state, indent=2) + "\n")
-        print(f"Harness approved for {flow.name}: {state['harness_sha'][:12]}")
+        APPROVED.write_text(harness_sha() + "\n")
+        print(f"Harness approved: {harness_sha()[:12]} written to {APPROVED}. Commit it with the change.")
         return
-    if state.get("harness_sha") != harness_sha():
+    approved = APPROVED.read_text().strip() if APPROVED.exists() else ""
+    if approved != harness_sha():
         print(f"The eval harness ({', '.join(HARNESS)}) has changed since it was last approved, or "
               f"was never approved. Review it, then run:\n  python -m evals.run {kind} --approve-harness",
               file=sys.stderr)
         sys.exit(2)
+    # For the report builder: which metrics to draw. Derived from the code, never edited.
+    path = flow / "_state.json"
+    state = json.loads(path.read_text()) if path.exists() else {}
+    state.pop("harness_sha", None)
+    state.update({"flow": flow.name, "metrics": METRICS[kind], "perf_fields": PERF,
+                  "harness_paths": HARNESS})
+    flow.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=2) + "\n")
 
 
 def wilson(k: int, n: int) -> tuple[float, float]:
@@ -468,6 +473,8 @@ async def main() -> None:
     await asyncio.gather(*(one(c, r) for c, r in todo))
     print(f"\nRan {counts['ok']} ok, {counts['error']} errors in {time.monotonic() - started:.0f}s")
     summarize(results, args.set, cases)
+    if counts["error"]:
+        sys.exit(1)  # an incomplete run must not look like a clean one (CI reads this)
 
 
 def summarize(results: Path, kind: str, cases: list[Case]) -> None:

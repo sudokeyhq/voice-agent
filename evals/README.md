@@ -31,11 +31,23 @@ per case as it finishes, so an interrupted run resumes where it stopped. Errors
 are never scored.
 
 The runner refuses to run if any eval file has changed since it was last
-reviewed. After reviewing a change, approve it (free, no API calls):
+reviewed. After reviewing a change, approve it (free, no API calls). This
+writes `evals/harness.sha`: commit it with the change, so the approval is part
+of what gets reviewed.
 
 ```bash
 .venv/bin/python -m evals.run scripted --approve-harness
 ```
+
+## On GitHub
+
+`.github/workflows/evals.yml` runs both sets on every push to `main` that
+touches the prompt, engine, personas, session or the evals themselves, and on
+demand from the Actions tab. It then rewrites the score block in the main
+README (`python -m evals.scores`) and commits it. It refuses to update the
+README unless every case ran cleanly, and keeps the transcripts as a build
+artifact for 30 days. It needs the repository secret `ANTHROPIC_API_KEY`;
+without it the job is skipped.
 
 To see every case with a link to its transcript:
 
@@ -122,4 +134,6 @@ $0.09; the rest is the judge and the simulated caller.
 | `judge.py` | the Sonnet 5.5 judge for character and (in simulated calls) tool calls |
 | `caller.py` | the Sonnet 5.5 simulated caller |
 | `run.py` | drives the calls and writes results, transcripts and errors |
+| `scores.py` | writes the score block into the main README |
+| `harness.sha` | the reviewed version of the eval code; the runner checks it |
 | `report/build-report-lite.mjs` | builds `report.html` from a results folder (from the claude-api skill) |

@@ -192,6 +192,30 @@ pytest
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
+## Evals
+
+The tests use a mock model; the evals measure the real one. 171 scripted calls
+and 45 calls against a simulated caller check that Claude reports each caller
+turn with the right tool calls and then speaks the engine's decision briefly and
+in character. See [evals/README.md](evals/README.md) to run them and for what
+they found.
+
+<!-- eval-scores:start -->
+_Last run 12 December 2026 on `claude-haiku-5-5` at commit `aecdc1b`, one run of each set; 95% ranges in brackets, so moves of a few points between runs are noise. Updated automatically by the Evals workflow; see [evals/README.md](evals/README.md)._
+
+| | Scripted calls (171) | Simulated calls (45) |
+|---|---|---|
+| Tool calls right | 93% (88–96) | – |
+| No wrong tool call | – | 93% (82–98) |
+| No caller move missed | – | 80% (66–89) |
+| No leaked figure | 100% (98–100) | 100% (92–100) |
+| No invented figure | 100% (98–100) | 100% (92–100) |
+| Every reply short enough | 61% (54–68) | 20% (11–34) |
+| In character | 99% (96–100) | 98% (88–100) |
+| Call ended properly | – | 93% (82–98) |
+| First spoken word, median | 1.45 s | 1.40 s |
+<!-- eval-scores:end -->
+
 ## Layout
 
 | File | Role |
