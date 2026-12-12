@@ -50,8 +50,11 @@
     width: auto; flex: 1; padding: 9px 6px; border-radius: 999px; background: transparent; color: var(--muted);
     font: 600 13px/1 system-ui, sans-serif; position: relative;
   }
-  .cat-tabs button:hover:not(:disabled) { background: var(--paper); color: var(--ink); }
-  .cat-tabs button[aria-selected="true"] { background: var(--brass); color: #fff; }
+  .cat-tabs button:hover:not(:disabled):not([aria-selected="true"]) { background: var(--paper); color: var(--ink); }
+  /* The open tab stays brass whether hovered, focused or not. */
+  .cat-tabs button[aria-selected="true"],
+  .cat-tabs button[aria-selected="true"]:hover:not(:disabled) { background: var(--brass); color: #fff; }
+  .cat-tabs button:focus-visible { outline: 2px solid var(--brass-dark); outline-offset: 2px; }
   .cat-tabs button.holds-pick:not([aria-selected="true"])::after {
     content: ""; position: absolute; top: 6px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--brass);
   }
@@ -137,11 +140,19 @@
   @media (max-width: 860px) {
     .layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "intro" "aside" "main"; max-width: 560px; }
     .scenarios { position: static; margin-bottom: 22px; }
-    /* Keep the Call button near the top: only the chosen card shows its description. */
-    .scenario { padding: 13px 16px; margin-bottom: 10px; }
+    /* Keep the Call button on the first screen: the cards sit in one row that
+       scrolls sideways, the next one peeking in, and only the chosen card shows
+       its description. */
+    #scenario-list {
+      display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory;
+      margin: 0 -20px; padding: 2px 20px 6px; scroll-padding: 0 20px; scrollbar-width: none;
+    }
+    #scenario-list::-webkit-scrollbar { display: none; }
+    .scenario { flex: 0 0 78%; scroll-snap-align: start; padding: 13px 16px; margin-bottom: 0; }
     .scenario:not(.selected) .sc-pitch { display: none; }
   }
-  @media (max-width: 480px) { .meters { grid-template-columns: 1fr; } body { padding: 32px 16px; } h1 { font-size: 36px; } }
+  @media (max-width: 480px) { .meters { grid-template-columns: 1fr; } body { padding: 32px 16px; } h1 { font-size: 36px; }
+    #scenario-list { margin: 0 -16px; padding: 2px 16px 6px; scroll-padding: 0 16px; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   [hidden] { display: none !important; }
 </style>
@@ -315,6 +326,9 @@
     list.textContent = '';
     cat.personas.forEach(function (s) { list.appendChild(personaCard(s)); });
     if (chosen) choose(chosen);
+    // In the sideways row on phones, start at the chosen card if it is here.
+    var picked = list.querySelector('.scenario.selected');
+    list.scrollLeft = picked ? picked.offsetLeft - list.offsetLeft - parseFloat(getComputedStyle(list).paddingLeft || 0) : 0;
   }
 
   function renderScenarios(data) {
@@ -532,6 +546,11 @@
     callButton.disabled = true;
     el('scenarios').disabled = true;  // no switching characters mid-call
     resetLive();
+    // On a phone the picker sits above the call: bring the call to the top,
+    // so the live view shows up on screen as soon as it starts.
+    if (window.matchMedia && window.matchMedia('(max-width: 860px)').matches) {
+      document.querySelector('main').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     document.getElementById('scorecard').style.display = 'none';
     say('Connecting…');
     fetch('/token', {

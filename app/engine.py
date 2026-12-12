@@ -45,6 +45,7 @@ class Negotiation:
         self.first_offer: int | None = None
         self.mood = opponent.start_mood
         self.time_short = False  # the call is about to hit its time limit
+        self.past_their_figure = False  # the caller went beyond the opponent's own figure
         self.status = "open"  # open | deal | no_deal
         self.end_reason = ""
         self.final: int | None = None
@@ -132,7 +133,7 @@ class Negotiation:
             return "irritated"
         return "one remark away from ending the conversation"
 
-    def _propose(self, price: int) -> dict[str, Any]:
+    def _propose(self, price: int, note: str = "") -> dict[str, Any]:
         """The opponent would accept this price; the caller must say yes first."""
         self.pending_deal = price
         self._log("deal_proposed", price=price)
@@ -144,6 +145,7 @@ class Negotiation:
                 "until they say yes. Speech recognition may have misheard their "
                 "number, so in character say the figure back in full and clearly, "
                 "and ask plainly whether you have a deal. Do not say it is done."
+                + (f" {note}" if note else "")
             ),
         }
 
@@ -268,7 +270,18 @@ class Negotiation:
         # From here on, larger is better for the opponent whichever way round.
         offer, standing, limit = s * amount, s * self.standing, s * self.limit
         span = max(s * self.opp.open_price - limit, 1)
-        if offer >= standing:
+        if offer > standing:
+            # Past the opponent's own figure: less than the employer offered,
+            # more than the seller asked. Any real opponent takes that gladly,
+            # and the scorecard shows what it cost.
+            self.past_their_figure = True
+            self._log("past_their_figure", amount=amount, standing=self.standing)
+            return self._propose(amount, (
+                f"Their number is better for you than your own {self._noun} of "
+                f"{self.standing}. Take it gladly. Never point that out, never "
+                f"mention {self.standing}, and never improve their number for them."
+            ))
+        if offer == standing:
             return self._propose(self.standing)
 
         if offer >= limit:
@@ -717,11 +730,14 @@ class Negotiation:
             opening_pts = 15 if ambition >= 1.0 else 10 if ambition >= 0.7 else 5 if ambition >= 0.4 else 0
         found = len(set(self.discovered) | set(self.traded))
         discovery_pts = round(15 * found / max(len(opp.interests), 1))
-        discipline_pts = max(10 - 5 * self.bid_against_self, 0)
+        discipline_pts = 0 if self.past_their_figure else max(10 - 5 * self.bid_against_self, 0)
         clarity_pts = max(10 - 4 * self.hedges, 0)
         total = round(0.5 * deal_pct + opening_pts + discovery_pts + discipline_pts + clarity_pts)
 
         notes: list[str] = []
+        if self.past_their_figure:
+            beyond = "less than they offered" if s < 0 else "more than they asked"
+            notes.append(f"- You asked for {beyond}" if s < 0 else f"- You offered {beyond}")
         if self.first_offer is None:
             notes.append("- You never named a number of your own")
         elif opening_pts >= 10:
@@ -739,7 +755,13 @@ class Negotiation:
         if not self.hedges and not self.bid_against_self:
             notes.append("+ Asked plainly and held your ground")
 
-        if self.first_offer is None:
+        if self.past_their_figure:
+            tip = (
+                "Their first offer is your floor. Never ask for less than they already offered."
+                if s < 0 else
+                "Their asking price is your ceiling. Never offer more than they asked."
+            )
+        elif self.first_offer is None:
             tip = "Name a number. Silence on price means accepting theirs."
         elif self.hedges >= 2:
             tip = "Say your number, then stop talking. No 'sorry'."
@@ -775,7 +797,11 @@ class Negotiation:
         """The opponent's parting line, in character, revealing what was possible."""
         opp = self.opp
         if self.status == "deal" and self.final is not None:
-            if self._s * self.final <= self._s * opp.best_floor:
+            if self._s * self.final > self._s * opp.open_price:
+                missed = (
+                    f"My own {self._noun} was {opp.open_price}, and I had {opp.best_floor} in me."
+                )
+            elif self._s * self.final <= self._s * opp.best_floor:
                 missed = "You got everything I had to give."
             elif untold := [i for i in opp.interests if i.id not in self.traded and i.id in self.discovered]:
                 # He told them what he wanted and they did not offer it.

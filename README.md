@@ -72,6 +72,9 @@ What the engine guarantees, whatever the model says:
 - Concessions shrink, and repeating a number earns half of what a new argument earns.
 - Apologising for your offer makes the opponent concede less.
 - A timid offer is accepted at once, and the parting line shows what it cost.
+- A number past the opponent's own figure (asking an employer for less than it
+  offered, or offering a seller more than they asked) is taken as said, never
+  bargained back up for you.
 - A number that does not fit the conversation (speech recognition hearing
   "sixteen seventy" as "$15.70") is confirmed with the caller before it counts.
 - The scorecard is computed from logged events, not from the model's opinion.
@@ -188,7 +191,7 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
 pytest
 ```
 
-101 tests: the engine's guarantees, a full call over a real WebSocket using the
+105 tests: the engine's guarantees, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
