@@ -279,7 +279,9 @@ class CallSession:
         self.scorecard = card
         self._publish()  # reveals the floor and score on the page
         self.sms_body = card.to_sms(next_step_line(self.negotiation.opp, after))
-        self._memory.save_scorecard_text(self.call_sid, self.sms_body)
+        # The page has room for the tactics used on the caller; the text message does not.
+        page = "\n\n".join(x for x in (self.sms_body, card.tactics_text()) if x)
+        self._memory.save_scorecard_text(self.call_sid, page)
         await sms.send_scorecard(self.caller, self.line, self.sms_body)
 
     async def _time_limit(self) -> None:

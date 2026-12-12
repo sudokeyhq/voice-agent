@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
 from .opponents import Opponent
+from .playbooks import playbook
 
 MAX_MOMENTS = 40  # kept per call, so a page that joins late sees the story so far
 
@@ -125,10 +126,14 @@ _ENDINGS = {
 }
 
 
+def _tactic(opp: Opponent, tactic_id: str):
+    return next((t for t in playbook(opp.category) if t.id == tactic_id), None)
+
+
 def moments(events: list[dict[str, Any]], opp: Opponent, price_before: int, price_now: int) -> list[dict[str, str]]:
     """Turn new engine events into short lines for the page.
 
-    kind is one of: offer, drop, found, good, move, warn, deal, end.
+    kind is one of: offer, drop, found, good, move, warn, deal, end, tactic.
     """
     name = opp.name
     out: list[dict[str, str]] = []
@@ -167,6 +172,11 @@ def moments(events: list[dict[str, Any]], opp: Opponent, price_before: int, pric
         elif kind == "past_their_figure":
             beyond = "asked for less than" if opp.sign < 0 else "offered more than"
             out.append({"kind": "warn", "text": f"You {beyond} {name}'s own {event['standing']}"})
+        elif kind == "tactic":
+            tactic = _tactic(opp, event["tactic"])
+            if tactic:
+                out.append({"kind": "tactic", "text": (
+                    f"{name} used a tactic: {tactic.name}. Beat it: {tactic.counter}")})
         elif kind == "time_warning":
             out.append({"kind": "warn", "text": f"About a minute left: {name} wants an answer"})
         elif kind == "ended":

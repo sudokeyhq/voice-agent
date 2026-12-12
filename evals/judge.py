@@ -65,6 +65,8 @@ _TOOL_RULES = """Tool rules the character was given (judge tool calls against th
 - asking about a condition without committing ("what if I paid cash?"): no_move, not a trade.
 - nonsense transcription: ask_to_repeat, never an offer.
 - goodbye or giving up: end_call. Anything else: no_move.
+- use_tactic is the character choosing a negotiating tactic for its own reply, not a report of what
+  the caller did: never count it as a wrong or missed call.
 Two separate questions. A WRONG call is one the caller's words do not support: a number they did not
 say or a misread number, a trade they did not commit to, a move that did not happen (calling a
 conditional question a hedge, say), accepting a deal without a clear yes, or ending a call nobody

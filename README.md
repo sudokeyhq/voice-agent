@@ -191,7 +191,7 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
 pytest
 ```
 
-105 tests: the engine's guarantees, a full call over a real WebSocket using the
+118 tests: the engine's guarantees, the playbooks, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
@@ -219,11 +219,24 @@ _Last run 12 December 2026 on `claude-haiku-5-5` at commit `aecdc1b`, one run of
 | First spoken word, median | 1.45 s | 1.40 s |
 <!-- eval-scores:end -->
 
+## Playbooks
+
+Each category has a playbook of tactics real negotiators on that side of the
+table use: "top of the band" and "needs approval" for salaries, "that's the
+market" and "other viewings" for rent, the flinch and "another buyer" for
+purchases. The character picks one with the `use_tactic` tool when it fits the
+moment, at most every other reply. The engine refuses one that doesn't fit, and
+tactics never change a figure. The live page and the scorecard then name each
+tactic used on the caller and how to beat it, with the technique's source:
+*Getting to Yes*, *Never Split the Difference*, *Getting More* and others. See
+[docs/playbooks.md](docs/playbooks.md).
+
 ## Layout
 
 | File | Role |
 |---|---|
 | `app/opponents.py` | The cast: prices, limits, hidden interests, lines |
+| `app/playbooks.py` | Negotiation tactics per category, and how a caller beats each one |
 | `app/engine.py` | Negotiation rules, tools, scorecard |
 | `app/llm.py` | System prompt, Claude and Gemini adapters, mock model |
 | `app/session.py` | One phone call: turns, interruptions, wrap-up |

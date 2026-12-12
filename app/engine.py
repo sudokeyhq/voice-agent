@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .opponents import Opponent
+from .playbooks import playbook
 
 MAX_CONCESSIONS = 6
 MOVES = (
@@ -77,6 +78,11 @@ class Negotiation:
         # yes. Nothing is agreed until then: speech recognition can turn
         # "a hundred and ten?" into "A $110." and the model can take it as yes.
         self.pending_deal: int | None = None
+        # Playbook tactics the character used, in order, for the caller's scorecard.
+        self.tactics_used: list[str] = []
+        self._tactic_turn = -1  # the caller turn the last tactic was used on
+        self._turn_start = 0  # index into events where this caller turn began
+        self._last_decision: tuple[int, str, bool] = (0, "", False)  # turn, decision, final
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -168,6 +174,7 @@ class Negotiation:
             self._s * self.standing <= self._s * self.limit
             or self.concessions >= MAX_CONCESSIONS
         )
+        self._last_decision = (self._turn, "counter", at_limit)
         return {
             "decision": "counter",
             "your_price": self.standing,
@@ -182,6 +189,7 @@ class Negotiation:
         }
 
     def _hold(self, note: str) -> dict[str, Any]:
+        self._last_decision = (self._turn, "hold", False)
         return {
             "decision": "hold",
             "your_price": self.standing,
@@ -325,6 +333,67 @@ class Negotiation:
     def begin_turn(self) -> None:
         """The caller has spoken again (called by the session, once a turn)."""
         self._turn += 1
+        self._turn_start = len(self.events)
+
+    def moments(self) -> set[str]:
+        """Where the negotiation stands this turn, for choosing a playbook tactic."""
+        found: set[str] = set()
+        this_turn = [e["kind"] for e in self.events[self._turn_start:]]
+        offers = sum(1 for e in self.events if e["kind"] == "caller_offer")
+        if self._turn <= 1 or ("caller_offer" in this_turn and offers == this_turn.count("caller_offer")):
+            found.add("opening")
+        turn, decision, final = self._last_decision
+        if turn == self._turn:
+            if decision == "hold":
+                found.add("holding")
+            elif decision == "counter":
+                found.add("final" if final else "conceding")
+        if self._s * self.standing <= self._s * self.limit or self.concessions >= MAX_CONCESSIONS:
+            found.add("final")
+        if "absurd_offer" in this_turn:
+            found.add("insulted")
+        if self.pending_deal is not None:
+            found.add("closing")
+        if self.time_short:
+            found.add("time_short")
+        return found
+
+    def use_tactic(self, tactic_id: str) -> dict[str, Any]:
+        """The character picked a playbook tactic for this turn's reply."""
+        if not self.is_open:
+            return self._closed()
+        tactics = {t.id: t for t in playbook(self.opp.category)}
+        tactic = tactics.get(tactic_id)
+
+        def refuse(why: str) -> dict[str, Any]:
+            self._log("tactic_refused", tactic=tactic_id, why=why)
+            return {"decision": "no_tactic", "instruction": f"{why} Reply without a tactic."}
+
+        if tactic is None:
+            return refuse(f"{tactic_id or 'That'} is not in your playbook.")
+        if self._tactic_turn == self._turn:
+            return refuse("You already chose a tactic this turn.")
+        if self._tactic_turn == self._turn - 1:
+            return refuse("You used a tactic on your last reply; vary it.")
+        now = self.moments()
+        if not now & set(tactic.fits):
+            fitting = [t.id for t in tactics.values() if now & set(t.fits)]
+            return refuse(
+                f"{tactic.name} does not fit this moment ({', '.join(sorted(now)) or 'none'})."
+                + (f" These would: {', '.join(fitting)}." if fitting else "")
+            )
+        self._tactic_turn = self._turn
+        self.tactics_used.append(tactic.id)
+        self._log("tactic", tactic=tactic.id)
+        return {
+            "decision": "tactic",
+            "tactic": tactic.id,
+            "instruction": (
+                f"Use \"{tactic.name}\" in your reply, in your own words: {tactic.how} "
+                f"For example: \"{tactic.example}\" It shapes how you argue, never the figure: "
+                "say no number other than those in your other results. Never name the tactic."
+            ),
+        }
 
     def _reread(self, amount: float) -> float:
         """Scale back up a price that speech recognition shrank.
@@ -537,6 +606,8 @@ class Negotiation:
             result = self.ask_to_repeat()
         elif name == "end_call":
             result = self.end_call(str(args.get("reason", "caller_left")))
+        elif name == "use_tactic":
+            result = self.use_tactic(str(args.get("tactic", "")))
         elif name == "no_move":
             result = self._closed() if not self.is_open else {
                 "decision": "chat",
@@ -713,7 +784,25 @@ class Negotiation:
                     "required": ["reason"],
                 },
             },
-        ]
+        ] + self._tactic_spec()
+
+    def _tactic_spec(self) -> list[dict[str, Any]]:
+        tactics = playbook(self.opp.category)
+        if not tactics:
+            return []
+        return [{
+            "name": "use_tactic",
+            "description": (
+                "Optional. Choose one tactic from your playbook for the reply you are about "
+                "to give. Call it last, after reporting what the caller did. At most every "
+                "other reply, and only where it fits the moment."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"tactic": {"type": "string", "enum": [t.id for t in tactics]}},
+                "required": ["tactic"],
+            },
+        }]
 
     # ---------------------------------------------------------------- scorecard
     def scorecard(self) -> "Scorecard":
@@ -791,7 +880,17 @@ class Negotiation:
             label=label,
             notes=notes[:3],
             tip=tip,
+            tactics=self._tactics_for_card(),
         )
+
+    def _tactics_for_card(self) -> list[dict[str, str]]:
+        by_id = {t.id: t for t in playbook(self.opp.category)}
+        out: list[dict[str, str]] = []
+        for tid in dict.fromkeys(self.tactics_used):  # first use order, no repeats
+            t = by_id[tid]
+            out.append({"id": t.id, "name": t.name, "technique": t.technique,
+                        "counter": t.counter, "source": t.source})
+        return out
 
     def epilogue(self) -> str:
         """The opponent's parting line, in character, revealing what was possible."""
@@ -832,6 +931,17 @@ class Scorecard:
     label: str
     notes: list[str] = field(default_factory=list)
     tip: str = ""
+    # Playbook tactics used on the caller, each with how to beat it. Shown on
+    # the browser page, not in the text message, which has no room.
+    tactics: list[dict[str, str]] = field(default_factory=list)
+
+    def tactics_text(self) -> str:
+        if not self.tactics:
+            return ""
+        lines = [f"Tactics {self.opponent_name} used on you:"]
+        for t in self.tactics:
+            lines.append(f"- {t['name']}. Beat it: {t['technique']}. {t['counter']} ({t['source']})")
+        return "\n".join(lines)
 
     def to_sms(self, next_line: str = "") -> str:
         """Plain ASCII so the text stays in cheap GSM-7 segments."""
