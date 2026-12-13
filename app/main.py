@@ -55,7 +55,9 @@ async def lifespan(_app: FastAPI):
     tracing.shutdown()
 
 
-app = FastAPI(title="The Haggle Line", lifespan=lifespan)
+# FastAPI traces every request itself once tracing is on: health checks every
+# 10 seconds would bury the calls. Calls are traced by app/tracing.py instead.
+app = FastAPI(title="The Haggle Line", lifespan=lifespan, telemetry={"tracing": False})
 memory = Memory()
 
 VOICES = {
