@@ -134,7 +134,7 @@ address. The app sends to it through `PHOENIX_COLLECTOR_ENDPOINT`, set in the
 Deployment.
 
 **Before the first deploy, check the VM has room.** Phoenix uses about
-500 MiB; it asks for 384 MiB and may use up to 1 GiB.
+500 MiB; it asks for 384 MiB and is stopped if it passes 768 MiB.
 
 ```bash
 kubectl top node

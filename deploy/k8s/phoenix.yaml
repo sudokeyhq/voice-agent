@@ -53,9 +53,11 @@ spec:
             initialDelaySeconds: 60
             periodSeconds: 30
           resources:
-            # About 500 MiB idle on a laptop.
+            # About 500 MiB idle on a laptop. The VM is shared and has about
+            # 1 GiB to spare: if memory runs short, Phoenix is the one stopped,
+            # never the voice app mid-call.
             requests: {cpu: 50m, memory: 384Mi}
-            limits: {memory: 1Gi}
+            limits: {memory: 768Mi}
           securityContext:
             allowPrivilegeEscalation: false
       volumes:
