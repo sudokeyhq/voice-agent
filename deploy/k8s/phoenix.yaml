@@ -56,6 +56,11 @@ spec:
             # mapper puts the claim in the token.
             - {name: PHOENIX_OAUTH2_KEYCLOAK_ALLOWED_GROUPS, value: phoenix-users}
             - {name: PHOENIX_OAUTH2_KEYCLOAK_GROUPS_ATTRIBUTE_PATH, value: groups}
+            # Off, so Phoenix matches a Keycloak sign-in to the user PHOENIX_ADMINS
+            # made, by email. With it on, Phoenix tries to create a second user
+            # with the same email and refuses ("email_in_use"). Other people are
+            # added by an admin in Phoenix (Settings -> Users), by email.
+            - {name: PHOENIX_OAUTH2_KEYCLOAK_ALLOW_SIGN_UP, value: "false"}
             # Callers' words are in the traces: keep them a month, not forever.
             - {name: PHOENIX_DEFAULT_RETENTION_POLICY_DAYS, value: "30"}
           # Made by hand on the VM, never in git: PHOENIX_SECRET, PHOENIX_ADMIN_SECRET,
