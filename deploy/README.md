@@ -175,8 +175,11 @@ Phoenix's `PHOENIX_ADMIN_SECRET` and as the app's `PHOENIX_API_KEY`: it can
 read and write everything in Phoenix, so keep it like a password.
 
 **4. The `phoenix-auth` Secret** (on the VM; type the values yourself).
-`PHOENIX_ADMINS` makes those Keycloak users Phoenix admins on first sign-in,
-matched by email; everyone else in `phoenix-users` is a member.
+`PHOENIX_ADMINS` (`Name=email`, several separated by `;`) makes those Keycloak
+users Phoenix admins, matched by email on their first sign-in. Anyone else must
+be in `phoenix-users` and also be added by an admin in Phoenix (Settings →
+Users, an OAuth2 user with the same email): Phoenix does not create users on
+its own sign-in.
 
 ```bash
 sudo k3s kubectl -n voice-agent create secret generic phoenix-auth \
