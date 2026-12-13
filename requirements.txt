@@ -1,4 +1,4 @@
-fastapi>=0.115
+fastapi>=0.166  # telemetry= option (app/main.py)
 uvicorn>=0.30
 websockets>=13
 python-multipart>=0.0.9
