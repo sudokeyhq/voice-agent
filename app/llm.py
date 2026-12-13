@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import time
+import weakref
 from typing import Any, AsyncIterator, Callable
 
 from . import config
@@ -143,15 +144,33 @@ class LabelStripper:
 
 
 # --------------------------------------------------------------------- Claude
+# One client per event loop, shared by every call: its connection pool keeps
+# the secure connection to the API open, so a new call's first request does
+# not pay for a fresh TLS handshake. Keyed by loop because an async client
+# must not outlive the loop it was made on (tests run several).
+_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Any]" = weakref.WeakKeyDictionary()
+
+
+def shared_client():
+    from anthropic import AsyncAnthropic
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return AsyncAnthropic(api_key=config.ANTHROPIC_API_KEY)
+    client = _clients.get(loop)
+    if client is None:
+        client = _clients[loop] = AsyncAnthropic(api_key=config.ANTHROPIC_API_KEY)
+    return client
+
+
 class AnthropicLLM:
     MAX_TOOL_ROUNDS = 4
 
     def __init__(self, system: str, tools: list[dict], dispatch: Dispatch, state_line: StateLine, speaker: str = ""):
-        from anthropic import AsyncAnthropic
-
         if not config.ANTHROPIC_API_KEY:
             raise RuntimeError("ANTHROPIC_API_KEY is not set. Set it, or use LLM_PROVIDER=mock.")
-        self._client = AsyncAnthropic(api_key=config.ANTHROPIC_API_KEY)
+        self._client = shared_client()
         # The tools and system prompt never change during a call, so they are
         # cached: one breakpoint here, plus automatic caching of the growing
         # conversation in _request. Check usage.cache_read_input_tokens in the
@@ -171,6 +190,38 @@ class AnthropicLLM:
         # Every API call this call made: served model, usage, stop reason.
         # Read by the evals for cost and to confirm which model answered.
         self.api_calls: list[dict[str, Any]] = []
+        # The cache warm-up's usage, kept apart from api_calls: it says nothing
+        # and must not count as a reply (a stop at max_tokens reads as truncated).
+        self.warmup: dict[str, Any] | None = None
+
+    async def warm(self) -> None:
+        """Write the tools and system prompt to the prompt cache while the greeting plays.
+
+        Without this the caller's first reply writes the cache itself, which is
+        slower than reading it. max_tokens=0 runs prefill only: nothing is
+        generated and no output is billed. The breakpoint is the one on the
+        system prompt, shared with every real request; tool_choice differs, but
+        that never invalidates the tools and system cache. Thinking must match.
+        """
+        kwargs: dict[str, Any] = dict(
+            model=config.ANTHROPIC_MODEL, max_tokens=0, system=self._system, tools=self._tools,
+            messages=[{"role": "user", "content": "warmup"}],
+        )
+        if self._thinking_off:
+            kwargs["thinking"] = {"type": "disabled"}
+        started = time.monotonic()
+        try:
+            reply = await self._client.messages.create(**kwargs)
+        except Exception as exc:  # a failed warm-up only costs the first reply its speed
+            log.warning("Cache warm-up failed: %s", exc)
+            return
+        usage = getattr(reply, "usage", None)
+        self.warmup = {
+            "model": getattr(reply, "model", ""),
+            "seconds": round(time.monotonic() - started, 2),
+            "usage": {k: v for k, v in vars(usage).items() if isinstance(v, int)} if usage else {},
+        }
+        log.info("Cache warmed in %.2fs: %s", self.warmup["seconds"], self.warmup["usage"])
 
     def _request(self, tool_choice: dict[str, str] | None):
         kwargs: dict[str, Any] = dict(
