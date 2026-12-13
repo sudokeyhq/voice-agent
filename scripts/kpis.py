@@ -1,11 +1,10 @@
 """Voice-agent KPIs from the call traces stored in Arize Phoenix.
 
     python -m scripts.kpis                       # last 7 days, Phoenix on localhost:6006
-    python -m scripts.kpis --days 1 --url http://localhost:6006
+    python -m scripts.kpis --url https://arize-phoenix.product.sudokey.in --days 1
 
-On the VM, forward Phoenix first (see deploy/README.md, "Call traces"):
-
-    kubectl -n voice-agent port-forward svc/phoenix 6006:6006
+Set PHOENIX_API_KEY when Phoenix has sign-in on, as the deployed one does
+(deploy/README.md, "Call traces").
 
 Bands follow the common voice-agent KPI table (good / warning / critical).
 Conversation Relay hands the app text, never audio, so two latencies are the
@@ -233,7 +232,8 @@ def report(calls: list[dict[str, Any]], days: float) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--url", default=os.getenv("PHOENIX_URL", "http://localhost:6006"))
+    ap.add_argument("--url", default=os.getenv("PHOENIX_URL", "http://localhost:6006"),
+                    help="Phoenix's address; reads PHOENIX_API_KEY if sign-in is on")
     ap.add_argument("--project", default=os.getenv("PHOENIX_PROJECT", "haggle-line"))
     ap.add_argument("--days", type=float, default=7)
     ap.add_argument("--limit", type=int, default=50000, help="most spans to fetch")

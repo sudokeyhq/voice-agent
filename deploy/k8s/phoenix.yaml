@@ -1,8 +1,8 @@
 # Arize Phoenix: stores every call's trace (turns, replies, timings, tool calls)
-# for scripts/kpis.py. Reachable only inside the cluster or through
-#   kubectl -n voice-agent port-forward svc/phoenix 6006:6006
-# so it has no Ingress and its own login is off: anyone who can port-forward
-# can already read the app's Secret.
+# for scripts/kpis.py. Served at https://arize-phoenix.product.sudokey.in with
+# sign-in through Keycloak (realm "product"); password logins are off. The app
+# and scripts/kpis.py authenticate with PHOENIX_API_KEY, which is the same value
+# as PHOENIX_ADMIN_SECRET below. Setup: deploy/README.md, "Call traces".
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -44,9 +44,24 @@ spec:
           env:
             - {name: PHOENIX_WORKING_DIR, value: /data}
             - {name: PHOENIX_PORT, value: "6006"}
-            - {name: PHOENIX_ENABLE_AUTH, value: "false"}
+            - {name: PHOENIX_ROOT_URL, value: "https://arize-phoenix.product.sudokey.in"}
+            - {name: PHOENIX_ENABLE_AUTH, value: "true"}
+            - {name: PHOENIX_DISABLE_BASIC_AUTH, value: "true"} # Keycloak only, no passwords
+            - {name: PHOENIX_USE_SECURE_COOKIES, value: "true"}
+            - {name: PHOENIX_OAUTH2_KEYCLOAK_DISPLAY_NAME, value: "Sudokey"}
+            - {name: PHOENIX_OAUTH2_KEYCLOAK_CLIENT_ID, value: phoenix}
+            - name: PHOENIX_OAUTH2_KEYCLOAK_OIDC_CONFIG_URL
+              value: "https://auth.sudokey.in/realms/product/.well-known/openid-configuration"
+            # Only members of this Keycloak group get in; the client's "groups"
+            # mapper puts the claim in the token.
+            - {name: PHOENIX_OAUTH2_KEYCLOAK_ALLOWED_GROUPS, value: phoenix-users}
+            - {name: PHOENIX_OAUTH2_KEYCLOAK_GROUPS_ATTRIBUTE_PATH, value: groups}
             # Callers' words are in the traces: keep them a month, not forever.
             - {name: PHOENIX_DEFAULT_RETENTION_POLICY_DAYS, value: "30"}
+          # Made by hand on the VM, never in git: PHOENIX_SECRET, PHOENIX_ADMIN_SECRET,
+          # PHOENIX_OAUTH2_KEYCLOAK_CLIENT_SECRET and PHOENIX_ADMINS.
+          envFrom:
+            - secretRef: {name: phoenix-auth}
           volumeMounts:
             - {name: data, mountPath: /data}
           readinessProbe:
@@ -76,3 +91,28 @@ spec:
   selector: {app: phoenix}
   ports:
     - {name: http, port: 6006, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: phoenix
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.middlewares: voice-agent-redirect-https@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - arize-phoenix.product.sudokey.in
+      secretName: phoenix-tls
+  rules:
+    - host: arize-phoenix.product.sudokey.in
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: phoenix
+                port:
+                  name: http

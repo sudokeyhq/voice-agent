@@ -129,41 +129,95 @@ no longer used. Then make one phone call and one browser call.
 
 ## Call traces (Phoenix)
 Phoenix (`k8s/phoenix.yaml`) runs in the same namespace and stores every
-call's trace on its own 2 GiB volume, keeping 30 days. It has no public
-address. The app sends to it through `PHOENIX_COLLECTOR_ENDPOINT`, set in the
-Deployment.
+call's trace on its own 2 GiB volume, keeping 30 days. It is served at
+https://arize-phoenix.product.sudokey.in, where people sign in with Keycloak
+(https://auth.sudokey.in, realm `product`). Password logins are off. The app
+sends traces to it inside the cluster (`PHOENIX_COLLECTOR_ENDPOINT`, set in the
+Deployment) with an API key.
 
-**Before the first deploy, check the VM has room.** Phoenix uses about
-500 MiB; it asks for 384 MiB and is stopped if it passes 768 MiB.
-
-```bash
-kubectl top node
-```
+**Memory.** Phoenix uses about 500 MiB; it asks for 384 MiB and is stopped if
+it passes 768 MiB. Check the VM after it starts:
 
 ```bash
 free -h
 ```
 
-If less than about 1 GiB is free, resize the VM first or remove `phoenix.yaml`
-from `k8s/kustomization.yaml` (the app runs the same without it).
+"available" should stay above about 300 MiB.
 
-**Look at calls and KPIs.** From your machine, with access to the cluster:
+### Setup, in this order
+Phoenix will not start until step 4's Secret exists, so do steps 1 to 5 before
+merging.
+
+**1. Keycloak** (https://auth.sudokey.in, admin console):
+- Create the realm `product`.
+- Clients → Create client: OpenID Connect, client ID `phoenix`. Turn on
+  "Client authentication" (a confidential client) and "Standard flow".
+  Valid redirect URI: `https://arize-phoenix.product.sudokey.in/oauth2/keycloak/tokens`.
+  Web origin: `https://arize-phoenix.product.sudokey.in`.
+- The client's Credentials tab: copy the client secret.
+- Client scopes → `phoenix-dedicated` → Add mapper → By configuration →
+  Group Membership. Name and token claim name `groups`; turn **off**
+  "Full group path"; on for ID token, access token and userinfo.
+- Groups → create `phoenix-users`, and add each person who may look at calls.
+  Every user needs an email address in Keycloak.
+
+**2. DNS.** An `A` record for `arize-phoenix.product.sudokey.in` at the VM's
+static IP (the same as `voice-agent.product.sudokey.in`).
+
+**3. Two random values** (on your machine, run this twice):
 
 ```bash
-kubectl -n voice-agent port-forward svc/phoenix 6006:6006
+python3 -c "import secrets; print(secrets.token_urlsafe(32) + '9a')"
 ```
 
-Then open http://localhost:6006 (project `haggle-line`: each call is a session)
-and, in another terminal, in this repo:
+The first is Phoenix's signing secret. The second is the API key, used as
+Phoenix's `PHOENIX_ADMIN_SECRET` and as the app's `PHOENIX_API_KEY`: it can
+read and write everything in Phoenix, so keep it like a password.
+
+**4. The `phoenix-auth` Secret** (on the VM; type the values yourself).
+`PHOENIX_ADMINS` makes those Keycloak users Phoenix admins on first sign-in,
+matched by email; everyone else in `phoenix-users` is a member.
 
 ```bash
-python -m scripts.kpis --days 7
+sudo k3s kubectl -n voice-agent create secret generic phoenix-auth \
+  --from-literal=PHOENIX_SECRET='<first value>' \
+  --from-literal=PHOENIX_ADMIN_SECRET='<second value>' \
+  --from-literal=PHOENIX_OAUTH2_KEYCLOAK_CLIENT_SECRET='<client secret from step 1>' \
+  --from-literal=PHOENIX_ADMINS='Your Name=you@example.com'
 ```
 
-Without kubectl on your machine, run the port-forward on the VM and tunnel it:
+**5. The app's key.** Add `PHOENIX_API_KEY=<second value>` to the app's
+Secret: put it in your `.env` and re-create `voice-agent-env` (step 3 of the
+first-time setup), or patch it:
 
 ```bash
-gcloud compute ssh workflow-vm --zone asia-south1-a --tunnel-through-iap -- -L 6006:localhost:6006
+sudo k3s kubectl -n voice-agent patch secret voice-agent-env --type merge -p '{"stringData":{"PHOENIX_API_KEY":"<second value>"}}'
+```
+
+**6. Merge**, then restart the app so it reads the key, and check:
+
+```bash
+sudo k3s kubectl -n voice-agent rollout restart deploy/voice-agent
+```
+
+```bash
+sudo k3s kubectl -n voice-agent get pods,certificate
+```
+
+Make one call, then open https://arize-phoenix.product.sudokey.in, sign in
+and open the `haggle-line` project (each call is a session). If no trace
+arrives, the app log shows why; `401 Unauthorized` means the two copies of the
+key differ:
+
+```bash
+sudo k3s kubectl -n voice-agent logs deploy/voice-agent --tail=50 | grep -i export
+```
+
+### KPIs
+On your machine, in this repo, with the key in your environment:
+
+```bash
+PHOENIX_API_KEY='<second value>' python -m scripts.kpis --url https://arize-phoenix.product.sudokey.in --days 7
 ```
 
 ## Backups
