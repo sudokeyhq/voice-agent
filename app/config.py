@@ -27,6 +27,10 @@ ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
 ANTHROPIC_THINKING = os.getenv("ANTHROPIC_THINKING", "disabled").strip().lower()
 # Write the prompt cache while the greeting plays, so the first reply reads it.
 PREWARM_CACHE = _flag("PREWARM_CACHE", True)
+# Arize Phoenix (app/tracing.py): where to send call traces, e.g.
+# http://localhost:6006/v1/traces. Empty turns tracing off.
+PHOENIX_COLLECTOR_ENDPOINT = os.getenv("PHOENIX_COLLECTOR_ENDPOINT", "").strip()
+PHOENIX_PROJECT = os.getenv("PHOENIX_PROJECT", "haggle-line").strip()
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # How long the model may reason before speaking: minimal, low, medium, high.

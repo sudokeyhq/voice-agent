@@ -185,13 +185,29 @@ turn 3 | first word 1.12s | total 1.30s | 17 words | {'model_calls': 2, 'tool_ca
 - **Host near Twilio.** Run the server in a US region for real calls; a
   laptop behind a tunnel adds a round trip across the world to every turn.
 
+## Call traces and KPIs
+
+With `PHOENIX_COLLECTOR_ENDPOINT` set, every call is sent to
+[Arize Phoenix](https://github.com/Arize-ai/phoenix) as one trace: the call
+(persona, channel, outcome, score), each turn (the caller's words, the reply,
+time to first word, whether the caller cut in) and, inside each turn, Claude's
+requests and the engine's tool calls. On the server Phoenix runs beside the
+app; see [deploy/README.md](deploy/README.md#call-traces-phoenix).
+
+`python -m scripts.kpis` reads the traces back and prints the voice-agent KPIs
+with good / warning / critical bands: task success, turn latency, time to
+first word, barge-in recovery and invented figures (the evals' number check,
+run on every real reply), plus a per-persona table. Conversation Relay gives
+the app text, not audio, so the two latencies are the server's share, and WER
+and voice quality are not measured.
+
 ## Tests
 
 ```bash
 pytest
 ```
 
-118 tests: the engine's guarantees, the playbooks, a full call over a real WebSocket using the
+137 tests: the engine's guarantees, the playbooks, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
@@ -243,10 +259,12 @@ tactic used on the caller and how to beat it, with the technique's source:
 | `app/live.py` | Live view: pushes each call's state and moments to the page |
 | `app/memory.py` | Who has called before and who they face next |
 | `app/sms.py` | Scorecard text |
+| `app/tracing.py` | Call traces for Arize Phoenix |
 | `app/main.py` | FastAPI: `/twiml`, `/ws`, `/call-ended`, `/token`, `/scorecard`, `/live` |
 | `static/index.html` | Browser calling page |
 | `scripts/text_chat.py` | Negotiate in the terminal |
 | `scripts/twilio_setup.py` | Configure your Twilio number, TwiML App and API key |
+| `scripts/kpis.py` | Voice-agent KPIs from the call traces in Phoenix |
 
 ## Safeguards
 

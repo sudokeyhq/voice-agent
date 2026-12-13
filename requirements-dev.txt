@@ -1,3 +1,5 @@
 -r requirements.txt
 pytest>=8
 httpx>=0.27
+# Reads call traces back for scripts/kpis.py
+arize-phoenix-client>=5.0
