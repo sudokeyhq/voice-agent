@@ -31,6 +31,8 @@ spec:
             - {name: DB_PATH, value: /data/haggle.db}
             # A public server must only accept webhooks Twilio signed.
             - {name: VALIDATE_TWILIO_SIGNATURE, value: "true"}
+            # Call traces go to Phoenix in this namespace (deploy/k8s/phoenix.yaml).
+            - {name: PHOENIX_COLLECTOR_ENDPOINT, value: "http://phoenix:6006/v1/traces"}
           volumeMounts:
             - {name: data, mountPath: /data}
           readinessProbe:
@@ -41,7 +43,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 30
           resources:
-            requests: {cpu: 25m, memory: 96Mi}
+            requests: {cpu: 25m, memory: 128Mi}
             limits: {memory: 384Mi}
           securityContext:
             allowPrivilegeEscalation: false

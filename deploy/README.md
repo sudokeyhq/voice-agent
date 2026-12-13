@@ -127,8 +127,47 @@ no longer used. Then make one phone call and one browser call.
 
   Then `kubectl -n voice-agent rollout restart deploy/voice-agent`.
 
+## Call traces (Phoenix)
+Phoenix (`k8s/phoenix.yaml`) runs in the same namespace and stores every
+call's trace on its own 2 GiB volume, keeping 30 days. It has no public
+address. The app sends to it through `PHOENIX_COLLECTOR_ENDPOINT`, set in the
+Deployment.
+
+**Before the first deploy, check the VM has room.** Phoenix uses about
+500 MiB; it asks for 384 MiB and is stopped if it passes 768 MiB.
+
+```bash
+kubectl top node
+```
+
+```bash
+free -h
+```
+
+If less than about 1 GiB is free, resize the VM first or remove `phoenix.yaml`
+from `k8s/kustomization.yaml` (the app runs the same without it).
+
+**Look at calls and KPIs.** From your machine, with access to the cluster:
+
+```bash
+kubectl -n voice-agent port-forward svc/phoenix 6006:6006
+```
+
+Then open http://localhost:6006 (project `haggle-line`: each call is a session)
+and, in another terminal, in this repo:
+
+```bash
+python -m scripts.kpis --days 7
+```
+
+Without kubectl on your machine, run the port-forward on the VM and tunnel it:
+
+```bash
+gcloud compute ssh workflow-vm --zone asia-south1-a --tunnel-through-iap -- -L 6006:localhost:6006
+```
+
 ## Backups
-The SQLite file lives on the VM's disk, which the workflow setup snapshots
+The SQLite file and Phoenix's traces live on the VM's disk, which the workflow setup snapshots
 daily (kept 7 days). Nothing else is backed up; the data is caller history
 and scorecards, nothing that cannot be lost.
 

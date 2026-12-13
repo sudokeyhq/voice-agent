@@ -9,6 +9,7 @@ resources:
 - deployment.yaml
 - service.yaml
 - ingress.yaml
+- phoenix.yaml
 
 # CI (.github/workflows/deploy.yml) rewrites newName/newTag on every push to main.
 images:

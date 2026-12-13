@@ -25,7 +25,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, live
+from . import config, live, tracing
 from .memory import Memory, choose_opponent, greeting_for
 from .opponents import ALL_PERSONAS, CATEGORIES, LADDER, OPPONENTS
 from .session import CallSession, call_token
@@ -50,7 +50,9 @@ async def lifespan(_app: FastAPI):
         )
     elif not config.TWILIO_AUTH_TOKEN:
         log.warning("VALIDATE_TWILIO_SIGNATURE is on but TWILIO_AUTH_TOKEN is empty: every call will be refused.")
+    tracing.setup()
     yield
+    tracing.shutdown()
 
 
 app = FastAPI(title="The Haggle Line", lifespan=lifespan)
@@ -235,6 +237,7 @@ async def twiml(request: Request) -> Response:
 
     caller = form.get("From", "")
     call_sid = form.get("CallSid", "")
+    tracing.mark_twiml(call_sid)
     history = memory.history(caller)
     # ?opponent=landlord on the webhook URL forces a character while testing.
     # A browser call names the scenario the caller picked on the page (sent as
@@ -283,6 +286,14 @@ async def call_ended(request: Request) -> Response:
         "Session %s ended: %s %s",
         form.get("CallSid"), form.get("SessionStatus"), form.get("ErrorMessage") or "",
     )
+    # Twilio's own view of how the call ended: shows relay errors we never see.
+    with tracing.tracer.start_as_current_span("relay_ended", attributes=tracing.clean({
+        tracing.KIND: "CHAIN", tracing.SESSION: form.get("CallSid"),
+        "haggle.relay_status": form.get("SessionStatus"),
+        "haggle.relay_error": form.get("ErrorMessage") or None,
+        "haggle.relay_seconds": form.get("SessionDuration") or None,
+    })):
+        pass
     return Response(
         content='<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>',
         media_type="text/xml",
