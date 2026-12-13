@@ -200,3 +200,54 @@ def test_system_prompt_and_conversation_are_cached(monkeypatch):
         assert request["system"][-1]["text"] == "system"
         assert request["cache_control"] == {"type": "ephemeral"}
     assert len(model.timing["cache_read"]) == 2  # one entry per model call
+
+
+class FakeCreate:
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.requests = []
+
+    async def create(self, **kwargs):
+        self.requests.append(kwargs)
+        if self.fail:
+            raise RuntimeError("network down")
+        return NS(model="claude-haiku-5-5", content=[], stop_reason="max_tokens",
+                  usage=NS(cache_creation_input_tokens=4200, input_tokens=4, output_tokens=0))
+
+
+def test_warm_up_writes_the_same_prefix_and_generates_nothing(monkeypatch):
+    model, _, fake = make(monkeypatch, [[tool("no_move")], [text("Hello.")]])
+    warm = FakeCreate()
+    model._client = NS(messages=NS(create=warm.create, stream=fake.stream))
+    asyncio.run(model.warm())
+    (request,) = warm.requests
+    assert request["max_tokens"] == 0 and "stream" not in request
+    assert "tool_choice" not in request  # max_tokens=0 refuses a forced choice
+    asyncio.run(collect(model, "hello"))
+    real = fake.requests[0]
+    # The cache is keyed on tools then system, breakpoint on the system prompt.
+    assert request["system"] == real["system"] and request["tools"] == real["tools"]
+    assert request["system"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert request.get("thinking") == real.get("thinking")
+    assert model.warmup["usage"]["cache_creation_input_tokens"] == 4200
+    assert model.api_calls and all(c["stop_reason"] != "max_tokens" for c in model.api_calls)
+
+
+def test_a_failed_warm_up_is_harmless(monkeypatch):
+    model, _, fake = make(monkeypatch, [[tool("no_move")], [text("Hello.")]])
+    model._client = NS(messages=NS(create=FakeCreate(fail=True).create, stream=fake.stream))
+    asyncio.run(model.warm())
+    assert model.warmup is None
+    assert "Hello" in asyncio.run(collect(model, "hello"))
+
+
+def test_calls_on_one_loop_share_a_client(monkeypatch):
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key")
+
+    async def two_clients():
+        return llm.shared_client(), llm.shared_client()
+
+    first, second = asyncio.run(two_clients())
+    assert first is second
+    other, _ = asyncio.run(two_clients())
+    assert other is not first  # a new loop gets its own

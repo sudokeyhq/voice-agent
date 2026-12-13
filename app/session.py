@@ -82,6 +82,7 @@ class CallSession:
         self._turn: asyncio.Task | None = None
         self._ending: asyncio.Task | None = None
         self._watchdog: asyncio.Task | None = None
+        self._warming: asyncio.Task | None = None
         self._finalized = False
         self._closing = False
         self._spoken = ""  # what the current turn has sent so far
@@ -130,6 +131,9 @@ class CallSession:
             self.negotiation.state_line,
             speaker=opponent.name,
         )
+        if config.PREWARM_CACHE and hasattr(self.llm, "warm"):
+            # Runs while Twilio speaks the greeting, before the caller can answer.
+            self._warming = asyncio.create_task(self.llm.warm())
         self._deadline = time.monotonic() + config.MAX_CALL_SECONDS
         self._watchdog = asyncio.create_task(self._time_limit())
         self._publish()
@@ -308,7 +312,7 @@ class CallSession:
         """The WebSocket closed: the caller hung up, or we ended the call."""
         self._closing = True  # nothing may start a wrap-up on a closed socket
         current = asyncio.current_task()
-        for task in (self._turn, self._watchdog, self._ending):
+        for task in (self._turn, self._watchdog, self._ending, self._warming):
             if task and task is not current and not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
