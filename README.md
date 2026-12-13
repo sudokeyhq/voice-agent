@@ -192,7 +192,8 @@ With `PHOENIX_COLLECTOR_ENDPOINT` set, every call is sent to
 (persona, channel, outcome, score), each turn (the caller's words, the reply,
 time to first word, whether the caller cut in) and, inside each turn, Claude's
 requests and the engine's tool calls. On the server Phoenix runs beside the
-app; see [deploy/README.md](deploy/README.md#call-traces-phoenix).
+app at https://arize-phoenix.product.sudokey.in, behind Keycloak sign-in; see
+[deploy/README.md](deploy/README.md#call-traces-phoenix).
 
 `python -m scripts.kpis` reads the traces back and prints the voice-agent KPIs
 with good / warning / critical bands: task success, turn latency, time to
