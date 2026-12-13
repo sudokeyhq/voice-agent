@@ -221,19 +221,19 @@ in character. See [evals/README.md](evals/README.md) to run them and for what
 they found.
 
 <!-- eval-scores:start -->
-_Last run 13 December 2026 on `claude-haiku-5-5` at commit `dd4cbe1`, one run of each set; 95% ranges in brackets, so moves of a few points between runs are noise. Updated automatically by the Evals workflow; see [evals/README.md](evals/README.md)._
+_Last run 13 December 2026 on `claude-haiku-5-5` at commit `596456d`, one run of each set; 95% ranges in brackets, so moves of a few points between runs are noise. Updated automatically by the Evals workflow; see [evals/README.md](evals/README.md)._
 
 | | Scripted calls (171) | Simulated calls (45) |
 |---|---|---|
 | Tool calls right | 95% (91–98) | – |
-| No wrong tool call | – | 76% (61–86) |
-| No caller move missed | – | 82% (69–91) |
+| No wrong tool call | – | 80% (66–89) |
+| No caller move missed | – | 76% (61–86) |
 | No leaked figure | 100% (98–100) | 100% (92–100) |
 | No invented figure | 100% (98–100) | 100% (92–100) |
-| Every reply short enough | 65% (58–72) | 18% (9–31) |
-| In character | 99% (97–100) | 100% (92–100) |
-| Call ended properly | – | 93% (82–98) |
-| First spoken word, median | 0.99 s | 1.04 s |
+| Every reply short enough | 70% (62–76) | 29% (18–43) |
+| In character | 99% (97–100) | 98% (88–100) |
+| Call ended properly | – | 89% (77–95) |
+| First spoken word, median | 0.97 s | 1.01 s |
 <!-- eval-scores:end -->
 
 ## Playbooks
