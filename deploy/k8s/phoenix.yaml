@@ -28,6 +28,9 @@ spec:
     metadata:
       labels: {app: phoenix}
     spec:
+      # Kubernetes would otherwise add PHOENIX_PORT=tcp://<ip>:6006 for the
+      # Service named "phoenix", which Phoenix reads as its own port and crashes.
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -40,6 +43,7 @@ spec:
             - {name: http, containerPort: 6006} # UI, API and OTLP over HTTP (/v1/traces)
           env:
             - {name: PHOENIX_WORKING_DIR, value: /data}
+            - {name: PHOENIX_PORT, value: "6006"}
             - {name: PHOENIX_ENABLE_AUTH, value: "false"}
             # Callers' words are in the traces: keep them a month, not forever.
             - {name: PHOENIX_DEFAULT_RETENTION_POLICY_DAYS, value: "30"}
