@@ -24,6 +24,17 @@
   }
   .intro { grid-area: intro; }
   main { grid-area: main; width: 100%; max-width: 560px; }
+  /* After a call the scorecard gets a column of its own on the right, beside
+     the final gauge, so it shows without scrolling. Narrower screens put it
+     above the call instead (see the media queries). */
+  .layout.with-card { grid-template-rows: auto auto 1fr; grid-template-areas: "aside intro" "aside card" "aside main"; }
+  @media (min-width: 1240px) {
+    .layout.with-card {
+      max-width: 1280px; grid-template-rows: auto 1fr; grid-template-columns: 290px minmax(0, 560px) minmax(0, 1fr);
+      grid-template-areas: "aside intro intro" "aside main card";
+    }
+    .layout.with-card #scorecard { position: sticky; top: 48px; margin-top: 0; }
+  }
   .scenarios { grid-area: aside; position: sticky; top: 48px; border: 0; margin: 0; padding: 0; min-width: 0; }
   .scenarios legend { padding: 0; margin-bottom: 14px; }
   .scenario {
@@ -80,7 +91,8 @@
   }
   ol { padding-left: 20px; margin: 26px 0 0; color: var(--muted); font-size: 16px; }
   ol li { margin-bottom: 6px; }
-  #scorecard { display: none; margin-top: 22px; }
+  #scorecard { grid-area: card; display: none; margin: 0 0 22px; max-width: 560px; scroll-margin-top: 16px; }
+  .with-card #scorecard { display: block; }
   #scorecard h2 { font: 600 12px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--brass-dark); margin: 0 0 12px; }
   #scorecard pre { margin: 0; white-space: pre-wrap; font: 15px/1.6 ui-monospace, Menlo, Consolas, monospace; }
   .phone { margin-top: 22px; text-align: center; color: var(--muted); font-size: 16px; }
@@ -141,6 +153,7 @@
   .result b { color: var(--ink); }
   @media (max-width: 860px) {
     .layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "intro" "aside" "main"; max-width: 560px; }
+    .layout.with-card { grid-template-areas: "intro" "aside" "card" "main"; }
     .scenarios { position: static; margin-bottom: 22px; }
     /* Keep the Call button on the first screen: the cards sit in one row that
        scrolls sideways, the next one peeking in, and only the chosen card shows
@@ -216,20 +229,20 @@
     <ul class="moments" id="moments"></ul>
   </section>
 
-  <div id="scorecard" class="card">
-    <h2>Your scorecard</h2>
-    <pre id="scorecard-text"></pre>
-  </div>
-
   <p class="phone" id="phone" hidden>Or dial <a id="phone-link"></a> from any phone.</p>
 
   <ol>
     <li>Allow the microphone when your browser asks.</li>
     <li>They name a figure. Counter it, and ask why it is what it is.</li>
-    <li>Watch the price move as you talk. Agree a price or walk away; your scorecard appears here.</li>
+    <li>Watch the price move as you talk. Agree a price or walk away, and your scorecard appears.</li>
     <li>Call again. The line remembers you.</li>
   </ol>
 </main>
+
+<aside id="scorecard" class="card" aria-live="polite">
+  <h2>Your scorecard</h2>
+  <pre id="scorecard-text"></pre>
+</aside>
 </div>
 
 <script src="/static/vendor/twilio-voice-sdk-2.19.1.min.js"></script>
@@ -377,6 +390,15 @@
     say(message || 'Ready when you are.', kind);
   }
 
+  // Wide screens show the card in its own column, already in view; narrower
+  // ones put it above the call, so bring it up to where the caller is looking.
+  function showCard(on) {
+    document.querySelector('.layout').classList.toggle('with-card', on);
+    if (on && !window.matchMedia('(min-width: 1240px)').matches) {
+      document.getElementById('scorecard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
   function showScorecard(tries) {
     if (!callSid) return;
     fetch('/scorecard?call=' + encodeURIComponent(callSid))
@@ -384,8 +406,9 @@
       .then(function (data) {
         if (data.ready) {
           document.getElementById('scorecard-text').textContent = data.text;
-          document.getElementById('scorecard').style.display = 'block';
-          say('Call again, or pick someone else on the left.');
+          showCard(true);
+          say(window.matchMedia('(max-width: 860px)').matches
+            ? 'Call again, or pick someone else above.' : 'Call again, or pick someone else on the left.');
           loadScenarios();  // the new score shows on the card
         } else if (tries > 0) {
           setTimeout(function () { showScorecard(tries - 1); }, 1000);
@@ -553,7 +576,7 @@
     if (window.matchMedia && window.matchMedia('(max-width: 860px)').matches) {
       document.querySelector('main').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    document.getElementById('scorecard').style.display = 'none';
+    showCard(false);
     say('Connecting…');
     fetch('/token', {
       method: 'POST',
