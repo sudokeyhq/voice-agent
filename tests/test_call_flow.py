@@ -192,6 +192,47 @@ def test_browser_caller_gets_scorecard_and_is_remembered(client):
     assert main.memory.history(browser).rounds == 1
 
 
+# The mock model's merchant call from test_full_merchant_call_then_landlord_picks_up: ends in a deal.
+DEAL = ["Why is it so expensive?", "I can pay cash today.", "I've seen these online for less. 50.",
+        "55", "60", "Okay, deal."]
+
+
+def closing_line(raw):
+    (closing,) = [m["token"] for m in raw if m.get("interruptible") is False]
+    return closing
+
+
+def test_a_phone_caller_without_a_text_hears_the_score(client):
+    # SMS is off in tests, so the score is said after the parting line.
+    _, raw = play_call(client, DEAL, sid="CAsay1", caller="+15550002222")
+    closing = closing_line(raw)
+    card = main.memory.scorecard_text("CAsay1")
+    score = re.search(r"Score: (\d+)/100 \(([^)]+)\)", card)
+    assert closing.index("Between us?") < closing.index("end of the round")
+    assert f"You scored {score[1]} out of 100: {score[2]}." in closing
+    assert "Call back to face Mr. Russo the landlord." in closing
+    assert raw[-1] == {"type": "end"}
+
+
+def test_a_browser_caller_reads_the_score_on_the_page_instead(client):
+    _, raw = play_call(client, DEAL, sid="CAsay2", caller="client:web-abc123abc123abce")
+    assert "out of 100" not in closing_line(raw)
+
+
+def test_a_caller_who_gets_the_text_is_not_read_the_score(client, monkeypatch):
+    sent = []
+
+    async def fake_send(to, from_, body):
+        sent.append(to)
+        return True
+
+    monkeypatch.setattr("app.sms.will_text", lambda number: True)
+    monkeypatch.setattr("app.sms.send_scorecard", fake_send)
+    _, raw = play_call(client, DEAL, sid="CAsay3", caller="+15550003333")
+    assert "out of 100" not in closing_line(raw)
+    assert sent == ["+15550003333"]  # texted exactly once
+
+
 def test_opponent_can_be_forced_for_testing(client):
     assert params_from(twiml(client, query="?opponent=landlord"))["opponent"] == "landlord"
 

@@ -88,6 +88,8 @@ class CallSession:
         self._watchdog: asyncio.Task | None = None
         self._warming: asyncio.Task | None = None
         self._finalized = False
+        self._texted = False
+        self._next_line = ""  # what calling back gets you, once the round is scored
         self._closing = False
         self._spoken = ""  # what the current turn has sent so far
         self._deadline = 0.0  # monotonic time the call is ended at
@@ -361,18 +363,21 @@ class CallSession:
     # ------------------------------------------------------------------ ending
     async def _wrap_up(self, last_line: str = "") -> None:
         """Parting line in character, scorecard by text, then hang up."""
-        epilogue = self.negotiation.epilogue()
+        closing = self.negotiation.epilogue()
+        self._record()
+        if spoken := self._spoken_score():
+            closing = f"{closing} {spoken}"
         await self._send(
-            {"type": "text", "token": epilogue, "last": True, "interruptible": False}
+            {"type": "text", "token": closing, "last": True, "interruptible": False}
         )
         await self._finalize()
         # Give the speech time to play before returning the call to Twilio.
-        words = len((last_line + " " + epilogue).split())
+        words = len((last_line + " " + closing).split())
         await speech_pause(words / 2.7 + 1.0)
         await self._send({"type": "end"})
 
-    async def _finalize(self) -> None:
-        """Record the round and send the scorecard. Safe to call twice."""
+    def _record(self) -> None:
+        """Score the round and remember it. Safe to call twice."""
         if self._finalized or self.negotiation is None:
             return
         self._finalized = True
@@ -383,11 +388,33 @@ class CallSession:
         after = self._memory.history(self.caller)
         self.scorecard = card
         self._publish()  # reveals the floor and score on the page
-        self.sms_body = card.to_sms(next_step_line(self.negotiation.opp, after))
+        self._next_line = next_step_line(self.negotiation.opp, after)
+        self.sms_body = card.to_sms(self._next_line)
         # The page has room for the tactics used on the caller; the text message does not.
         page = "\n\n".join(x for x in (self.sms_body, card.tactics_text()) if x)
         self._memory.save_scorecard_text(self.call_sid, page)
-        await sms.send_scorecard(self.caller, self.line, self.sms_body)
+
+    async def _finalize(self) -> None:
+        """Record the round and text the scorecard, once."""
+        self._record()
+        if self.sms_body and not self._texted:
+            self._texted = True
+            await sms.send_scorecard(self.caller, self.line, self.sms_body)
+
+    def _spoken_score(self) -> str:
+        """The score, read out to a phone caller who will not get it by text.
+
+        Browser callers see the scorecard on the page. A phone caller sees
+        nothing unless the text goes out, which needs SMS switched on (and, for
+        US numbers, a registered sender), so the line says it instead.
+        """
+        card = self.scorecard
+        if card is None or self.caller.startswith("client:") or sms.will_text(self.caller):
+            return ""
+        return (
+            f"That's the end of the round. You scored {card.total} out of 100: "
+            f"{card.label}. {card.tip} {self._next_line}"
+        )
 
     async def _time_limit(self) -> None:
         warning = config.CALL_WARNING_SECONDS
