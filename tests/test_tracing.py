@@ -129,3 +129,8 @@ def test_tracing_is_off_without_an_endpoint(monkeypatch):
     monkeypatch.setattr(tracing, "_provider", None)
     tracing.setup()
     assert tracing._provider is None
+
+
+def test_the_greeting_pause_is_left_out_of_the_connect_time():
+    tracing.mark_twiml("CApause", delay=1)
+    assert tracing.connect_seconds("CApause") == 0  # connected "before" the pause ended

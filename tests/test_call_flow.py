@@ -79,6 +79,13 @@ def test_twiml_for_a_new_caller_is_the_merchant(client):
     assert params_from(xml)["token"] == call_token("CA1", CALLER)
 
 
+def test_a_moment_of_silence_comes_before_the_greeting(client, monkeypatch):
+    # Audio often starts a beat after the call connects; the pause saves the first words.
+    assert twiml(client).startswith('<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/><Connect')
+    monkeypatch.setattr(config, "GREETING_PAUSE_SECONDS", 0)
+    assert "<Pause" not in twiml(client, sid="CA9")
+
+
 def test_connection_without_token_is_ended(client):
     with client.websocket_connect("/ws") as ws:
         ws.send_text(json.dumps({"type": "setup", "callSid": "CAx", "from": CALLER, "customParameters": {}}))
