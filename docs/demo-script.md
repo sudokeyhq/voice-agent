@@ -1,8 +1,14 @@
 # The Haggle Line: demo video script (3:00)
 
 Twilio Voice AI Hackathon, Track 2 (Voice-First NPC). Submissions close
-Mon Jan 25, 5 PM PT. Check the hackathon rules for the length limit and any
-required content before the final cut.
+Mon Jan 25, 5 PM PT. The rules for the video:
+
+- **Under 3 minutes.** Judges don't have to watch past 3:00.
+- **A live call working in the first 10 to 15 seconds.** The cold open below
+  does this.
+- **Explain the agent, its audience and Twilio's role.** These are the
+  "Who it's for" and "How it works" sections.
+- **Public on YouTube.** Unlisted, private and Vimeo videos are not accepted.
 
 **How to read this script**
 - **YOU** lines are what you say on the call. Say them exactly: the engine's
@@ -59,7 +65,8 @@ turns. If the take runs long, cut turn 4's answer down to its first sentence.
 ## 1:45–1:58 · The scorecard
 
 **SCREEN** Scroll to the scorecard on the page. If SMS is on, cut to your
-phone receiving the same text.
+phone receiving the same text. On a phone call without SMS, the line reads the
+score out after the parting line: a few seconds of that audio works here too.
 
 **VO**
 > The scorecard comes from the engine's log, not the model's opinion: how
@@ -135,9 +142,12 @@ screen.
 
 ## Submitting
 
-- Upload to YouTube or Vimeo (whichever the rules name) as unlisted, and
-  check the link in a logged-out private window.
+- Upload to **YouTube as Public**, then open the link in a logged-out
+  private window to check it plays.
 - Record a rough one-take version as soon as possible and upload it early.
-  Swap in the final cut before the deadline.
-- If judges can call it themselves, keep the server running through
-  judging, set `WEB_ACCESS_CODE` and put the code in the submission.
+  YouTube can't replace a video's file, so the final cut gets a new link:
+  put that link in the submission and delete the draft.
+- Keep the server and the phone number running until judging ends
+  (Feb 16, 5 PM PT). Leave `WEB_ACCESS_CODE` unset, so judges can call from
+  the page without a code; the hourly limit per address still applies.
+- The text for the submission form is in [submission.md](submission.md).
