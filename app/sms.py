@@ -26,12 +26,21 @@ def _send(to: str, from_: str, body: str) -> str:
     return client.messages.create(to=to, from_=from_, body=body).sid
 
 
+def enabled() -> bool:
+    return bool(config.SMS_ENABLED and config.TWILIO_ACCOUNT_SID and config.TWILIO_AUTH_TOKEN)
+
+
+def will_text(number: str) -> bool:
+    """Whether this caller's scorecard goes out by text (else it is spoken)."""
+    return can_text(number) and enabled()
+
+
 async def send_scorecard(to: str, from_: str, body: str) -> bool:
     """Returns True if the text was handed to Twilio."""
     if not can_text(to):
         log.info("No textable number; scorecard not sent:\n%s", body)
         return False
-    if not (config.SMS_ENABLED and config.TWILIO_ACCOUNT_SID and config.TWILIO_AUTH_TOKEN):
+    if not enabled():
         log.info("SMS disabled; scorecard would be:\n%s", body)
         return False
     try:

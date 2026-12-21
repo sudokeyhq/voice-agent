@@ -102,5 +102,9 @@ RELAY_TUNING = {
     }.items()
 }
 
+# Silence before the greeting, in whole seconds. Without it the first words
+# are often lost while the call's audio is still connecting. 0 turns it off.
+GREETING_PAUSE_SECONDS = max(0, int(os.getenv("GREETING_PAUSE_SECONDS", "1")))
+
 # Force one opponent for every call while developing: merchant, landlord or manager.
 FORCE_OPPONENT = os.getenv("FORCE_OPPONENT", "").strip().lower()

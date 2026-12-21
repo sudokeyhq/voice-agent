@@ -1,11 +1,23 @@
 # The Haggle Line
 
 Call a number and haggle with a sly AI merchant. Call back to face tougher
-opponents: your landlord, then a hiring manager. Every call ends with a
-scorecard by text.
+opponents: your landlord, then a hiring manager. Every call ends with your
+score out of 100 and a tip.
 
 Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
 **Twilio Conversation Relay**, Python and Claude (Google Gemini is also supported).
+
+## Try it
+
+- **Call:** the number on https://voice-agent.product.sudokey.in. Silas the
+  merchant answers. Make a deal and call back from the same phone to face the
+  landlord, then the hiring manager.
+- **Or in the browser:** https://voice-agent.product.sudokey.in. Pick any of
+  the 9 characters and watch the negotiation live. No sign-in, no code.
+
+New to the code? [docs/onboarding.md](docs/onboarding.md) follows one call
+through every file. The hackathon write-up and architecture are in
+[docs/submission.md](docs/submission.md).
 
 ## How a call goes
 
@@ -15,7 +27,8 @@ Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
    he lets slip what he needs besides money.
 3. You agree a price or walk away. He tells you, in character, how low he
    would really have gone.
-4. A text arrives with your scorecard.
+4. You get your scorecard: read out at the end of a phone call (or texted,
+   with SMS on), and shown on the page for browser calls.
 5. You call back. The line remembers you. Beat Silas and **Mr. Russo the
    landlord** picks up instead, raising your rent.
 
@@ -156,9 +169,11 @@ sudokeyhq/workflow. See [deploy/README.md](deploy/README.md).
 ### 5. Scorecard texts
 
 Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `SMS_ENABLED=true`. The text
-is sent from the number that was called. Until then the scorecard is printed
-in the server log. Check Twilio's messaging registration rules for the
-country you are texting before relying on this.
+is sent from the number that was called. Until then a phone caller hears the
+score read out after the character's parting line instead. Check Twilio's
+messaging registration rules for the country you are texting before relying
+on this: texts to US numbers need a registered sender (A2P 10DLC or a verified
+toll-free number).
 
 ## Latency
 
@@ -208,7 +223,7 @@ and voice quality are not measured.
 pytest
 ```
 
-137 tests: the engine's guarantees, the playbooks, a full call over a real WebSocket using the
+142 tests: the engine's guarantees, the playbooks, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 
@@ -259,7 +274,7 @@ tactic used on the caller and how to beat it, with the technique's source:
 | `app/session.py` | One phone call: turns, interruptions, wrap-up |
 | `app/live.py` | Live view: pushes each call's state and moments to the page |
 | `app/memory.py` | Who has called before and who they face next |
-| `app/sms.py` | Scorecard text |
+| `app/sms.py` | Scorecard text, or whether to read the score out instead |
 | `app/tracing.py` | Call traces for Arize Phoenix |
 | `app/main.py` | FastAPI: `/twiml`, `/ws`, `/call-ended`, `/token`, `/scorecard`, `/live` |
 | `static/index.html` | Browser calling page |

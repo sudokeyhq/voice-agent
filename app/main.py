@@ -239,7 +239,8 @@ async def twiml(request: Request) -> Response:
 
     caller = form.get("From", "")
     call_sid = form.get("CallSid", "")
-    tracing.mark_twiml(call_sid)
+    # The pause below is ours, not Twilio's: leave it out of the connect time.
+    tracing.mark_twiml(call_sid, delay=config.GREETING_PAUSE_SECONDS)
     history = memory.history(caller)
     # ?opponent=landlord on the webhook URL forces a character while testing.
     # A browser call names the scenario the caller picked on the page (sent as
@@ -270,9 +271,14 @@ async def twiml(request: Request) -> Response:
         f"<Parameter name={quoteattr(k)} value={quoteattr(v)}/>" for k, v in params.items()
     )
     action = quoteattr(f"https://{_host(request)}/call-ended")
+    # A moment of silence first, so the caller hears the greeting from its
+    # first word: audio often starts flowing a beat after the call connects.
+    pause = (
+        f'<Pause length="{config.GREETING_PAUSE_SECONDS}"/>' if config.GREETING_PAUSE_SECONDS else ""
+    )
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
-        f"<Response><Connect action={action}>"
+        f"<Response>{pause}<Connect action={action}>"
         f"<ConversationRelay {attr_text}>{param_text}</ConversationRelay>"
         "</Connect></Response>"
     )

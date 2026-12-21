@@ -66,18 +66,19 @@ def shutdown() -> None:
         _provider.shutdown()
 
 
-def mark_twiml(call_sid: str) -> None:
+def mark_twiml(call_sid: str, delay: float = 0) -> None:
+    """The TwiML was served. `delay` is silence we asked for before the relay starts."""
     now = time.monotonic()
     for sid in [s for s, t in _twiml_at.items() if now - t > 60]:
         del _twiml_at[sid]
     if call_sid:
-        _twiml_at[call_sid] = now
+        _twiml_at[call_sid] = now + delay
 
 
 def connect_seconds(call_sid: str) -> float | None:
     """TwiML served -> WebSocket set up: when Twilio starts speaking the greeting."""
     started = _twiml_at.pop(call_sid, None)
-    return round(time.monotonic() - started, 3) if started is not None else None
+    return round(max(0.0, time.monotonic() - started), 3) if started is not None else None
 
 
 def as_json(value: Any) -> str:
