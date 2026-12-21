@@ -1,11 +1,11 @@
 # The Haggle Line: hackathon submission
 
 Twilio Voice AI Hackathon, Track 2 (Voice-First NPC). Paste the sections below
-into the submission form. Fill in the two TODOs first.
+into the submission form. Fill in the video link first.
 
 | | |
 |---|---|
-| Phone number | **TODO: the Twilio number, e.g. +1 555 010 0199** |
+| Phone number | **+1 (806) 621-8588** |
 | Web page (call from the browser) | https://voice-agent.product.sudokey.in |
 | Code (MIT licence) | https://github.com/sudokeyhq/voice-agent |
 | Demo video | **TODO: the public YouTube link** |
