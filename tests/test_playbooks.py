@@ -129,3 +129,32 @@ def test_the_scorecard_and_page_name_each_tactic_and_its_counter():
     found = live.moments(n.events, MERCHANT, 120, 120)
     assert any(m["kind"] == "tactic" and "The flinch" in m["text"] for m in found)
     json.dumps(card.to_dict())
+
+
+def test_the_scorecard_quotes_the_line_where_each_tactic_was_used():
+    n = Negotiation(MERCHANT)
+    n.begin_turn()
+    n.dispatch("caller_offer", {"amount": 60})
+    fitting = next(t for t in playbook("purchase") if n.moments() & set(t.fits))
+    assert n.dispatch("use_tactic", {"tactic": fitting.id})["decision"] == "tactic"
+    n.note_spoken("Sixty? Another fellow offered ninety this morning. Ninety-nine, friend.")
+    n.begin_turn()
+    n.dispatch("no_move", {})
+    n.note_spoken("Still ninety-nine.")  # no tactic this turn: not quoted
+    card = n.scorecard()
+    assert card.tactics[0]["said"] == "Sixty? Another fellow offered ninety this morning. Ninety-nine, friend."
+    assert 'Silas said: "Sixty? Another fellow' in card.tactics_text()
+    coach = card.debrief("Nora", "Call back for a rematch with Silas.")
+    assert (f'When Silas said, "Sixty? Another fellow offered ninety this morning. Ninety-nine, friend", '
+            f'that was a tactic called {fitting.name}.') in coach
+    assert fitting.counter in coach and "Still ninety-nine" not in coach
+
+
+def test_the_coach_skips_the_trick_when_none_was_used():
+    n = Negotiation(MERCHANT)
+    n.begin_turn()
+    n.dispatch("caller_offer", {"amount": 60})
+    n.note_spoken("Ninety-nine, and that's generous.")
+    coach = n.scorecard().debrief("Nora")
+    assert coach.startswith("Hi, I'm Nora") and "trick" not in coach
+    assert "No deal this time, though Silas could have gone to 45." in coach

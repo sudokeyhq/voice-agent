@@ -270,6 +270,14 @@ async def twiml(request: Request) -> Response:
     param_text = "".join(
         f"<Parameter name={quoteattr(k)} value={quoteattr(v)}/>" for k, v in params.items()
     )
+    if config.coach_has_voice():
+        # The coach's voice, under a language code of its own: the session keeps
+        # speaking in the character's voice, and lines tagged with this code
+        # (session._wrap_up) are said in the coach's.
+        param_text += (
+            f"<Language code={quoteattr(config.COACH_LANGUAGE)} "
+            f"ttsProvider={quoteattr(config.TTS_PROVIDER)} voice={quoteattr(config.COACH_VOICE)}/>"
+        )
     action = quoteattr(f"https://{_host(request)}/call-ended")
     # A moment of silence first, so the caller hears the greeting from its
     # first word: audio often starts flowing a beat after the call connects.

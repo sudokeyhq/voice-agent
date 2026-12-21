@@ -102,9 +102,30 @@ RELAY_TUNING = {
     }.items()
 }
 
+# The coach: after the character's parting line, a different, warmer voice
+# reads the caller's score, one trick the character used on them and a tip.
+# Conversation Relay gives one call two voices through a second <Language>:
+# the coach's lines are tagged with COACH_LANGUAGE, which must differ from the
+# call's own language (en-US unless TRANSCRIPTION_LANGUAGE says otherwise).
+# COACH_VOICE empty: the coach speaks in the character's voice.
+COACH_ENABLED = _flag("COACH_ENABLED", True)
+COACH_NAME = os.getenv("COACH_NAME", "Nora").strip() or "Nora"
+# Rachel, a calm, warm ElevenLabs voice (the one Twilio's docs use as an example).
+COACH_VOICE = os.getenv("COACH_VOICE", "21m00Tcm4TlvDq8ikWAM").strip()
+COACH_LANGUAGE = os.getenv("COACH_LANGUAGE", "en-AU").strip()
+
 # Silence before the greeting, in whole seconds. Without it the first words
 # are often lost while the call's audio is still connecting. 0 turns it off.
 GREETING_PAUSE_SECONDS = max(0, int(os.getenv("GREETING_PAUSE_SECONDS", "1")))
 
 # Force one opponent for every call while developing: merchant, landlord or manager.
 FORCE_OPPONENT = os.getenv("FORCE_OPPONENT", "").strip().lower()
+
+
+def coach_has_voice() -> bool:
+    """Whether the coach gets a voice of their own (else they use the character's)."""
+    session_language = RELAY_TUNING.get("transcriptionLanguage") or "en-US"
+    return bool(
+        COACH_ENABLED and COACH_VOICE and COACH_LANGUAGE
+        and COACH_LANGUAGE.lower() != session_language.lower()
+    )

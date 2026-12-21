@@ -89,6 +89,7 @@ class CallSession:
         self._warming: asyncio.Task | None = None
         self._finalized = False
         self._texted = False
+        self._coach_line = ""  # the debrief, while it waits to be spoken in the coach's voice
         self._next_line = ""  # what calling back gets you, once the round is scored
         self._closing = False
         self._spoken = ""  # what the current turn has sent so far
@@ -118,6 +119,10 @@ class CallSession:
             await self._interrupt(message.get("utteranceUntilInterrupt", ""))
         elif kind == "error":
             log.error("Conversation Relay error: %s", message.get("description"))
+            if self._coach_line:
+                # Most likely the coach's voice was refused: say it in the call's own voice.
+                line, self._coach_line = self._coach_line, ""
+                await self._send({"type": "text", "token": line, "last": True, "interruptible": False})
         # dtmf and info messages are not used.
 
     async def _setup(self, message: dict[str, Any]) -> None:
@@ -272,6 +277,8 @@ class CallSession:
                 self._interruptions += 1
                 raise
             finally:
+                # What the caller heard: all of it, or up to where they cut in.
+                self.negotiation.note_spoken(self._heard if cut_off and self._heard else self._spoken)
                 self._record_turn(span, cut_off)
                 # Runs even when the caller cut in: if the engine closed the round
                 # during this turn, the call must still be wrapped up, or it stays
@@ -365,14 +372,19 @@ class CallSession:
         """Parting line in character, scorecard by text, then hang up."""
         closing = self.negotiation.epilogue()
         self._record()
-        if spoken := self._spoken_score():
-            closing = f"{closing} {spoken}"
         await self._send(
             {"type": "text", "token": closing, "last": True, "interruptible": False}
         )
+        debrief = self._debrief()
+        if debrief:
+            message = {"type": "text", "token": debrief, "last": True, "interruptible": False}
+            if config.coach_has_voice():
+                message["lang"] = config.COACH_LANGUAGE  # said in the coach's voice
+                self._coach_line = debrief
+            await self._send(message)
         await self._finalize()
         # Give the speech time to play before returning the call to Twilio.
-        words = len((last_line + " " + closing).split())
+        words = len(" ".join((last_line, closing, debrief)).split())
         await speech_pause(words / 2.7 + 1.0)
         await self._send({"type": "end"})
 
@@ -401,20 +413,16 @@ class CallSession:
             self._texted = True
             await sms.send_scorecard(self.caller, self.line, self.sms_body)
 
-    def _spoken_score(self) -> str:
-        """The score, read out to a phone caller who will not get it by text.
+    def _debrief(self) -> str:
+        """The coach's spoken debrief, after the character has said goodbye.
 
-        Browser callers see the scorecard on the page. A phone caller sees
-        nothing unless the text goes out, which needs SMS switched on (and, for
-        US numbers, a registered sender), so the line says it instead.
+        Everyone hears it: phone callers often get no text (SMS needs a
+        registered sender for US numbers), and on the page it is the friendly
+        voice that explains the card.
         """
-        card = self.scorecard
-        if card is None or self.caller.startswith("client:") or sms.will_text(self.caller):
+        if not config.COACH_ENABLED or self.scorecard is None:
             return ""
-        return (
-            f"That's the end of the round. You scored {card.total} out of 100: "
-            f"{card.label}. {card.tip} {self._next_line}"
-        )
+        return self.scorecard.debrief(config.COACH_NAME, self._next_line)
 
     async def _time_limit(self) -> None:
         warning = config.CALL_WARNING_SECONDS

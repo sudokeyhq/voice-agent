@@ -80,6 +80,9 @@ class Negotiation:
         self.pending_deal: int | None = None
         # Playbook tactics the character used, in order, for the caller's scorecard.
         self.tactics_used: list[str] = []
+        # What the character actually said when it first used each tactic, so
+        # the scorecard can show the trick in the caller's own call.
+        self.tactic_lines: dict[str, str] = {}
         self._tactic_turn = -1  # the caller turn the last tactic was used on
         self._turn_start = 0  # index into events where this caller turn began
         self._last_decision: tuple[int, str, bool] = (0, "", False)  # turn, decision, final
@@ -936,6 +939,15 @@ class Negotiation:
         else:
             tip = "Nothing to fix. Try the next opponent."
 
+        if opening_pts >= 10:
+            praise = f"Your first offer of {self.first_offer} was bold, and that set the range."
+        elif found:
+            praise = f"You found out what {opp.name} wanted besides money. That's the hard part."
+        elif not self.hedges and not self.bid_against_self and self.first_offer is not None:
+            praise = "You said your numbers plainly, without apologising."
+        else:
+            praise = "You stayed in the conversation, and that's where every negotiation starts."
+
         label = "Shark" if total >= 85 else "Sharp" if total >= 65 else "Getting there" if total >= 40 else "Soft touch"
         return Scorecard(
             opponent_id=opp.id,
@@ -952,7 +964,14 @@ class Negotiation:
             notes=notes[:3],
             tip=tip,
             tactics=self._tactics_for_card(),
+            praise=praise,
         )
+
+    def note_spoken(self, said: str) -> None:
+        """The character's reply this turn (what the caller heard of it)."""
+        said = " ".join(said.split())
+        if said and self.tactics_used and self._tactic_turn == self._turn:
+            self.tactic_lines.setdefault(self.tactics_used[-1], said)
 
     def _tactics_for_card(self) -> list[dict[str, str]]:
         by_id = {t.id: t for t in playbook(self.opp.category)}
@@ -960,7 +979,8 @@ class Negotiation:
         for tid in dict.fromkeys(self.tactics_used):  # first use order, no repeats
             t = by_id[tid]
             out.append({"id": t.id, "name": t.name, "technique": t.technique,
-                        "counter": t.counter, "source": t.source})
+                        "counter": t.counter, "source": t.source,
+                        "said": self.tactic_lines.get(tid, "")})
         return out
 
     def epilogue(self) -> str:
@@ -1005,6 +1025,7 @@ class Scorecard:
     # Playbook tactics used on the caller, each with how to beat it. Shown on
     # the browser page, not in the text message, which has no room.
     tactics: list[dict[str, str]] = field(default_factory=list)
+    praise: str = ""  # one thing the caller did well, for the coach to say
 
     def tactics_text(self) -> str:
         if not self.tactics:
@@ -1012,7 +1033,37 @@ class Scorecard:
         lines = [f"Tactics {self.opponent_name} used on you:"]
         for t in self.tactics:
             lines.append(f"- {t['name']}. Beat it: {t['technique']}. {t['counter']} ({t['source']})")
+            if t.get("said"):
+                lines.append(f'  {self.opponent_name} said: "{t["said"]}"')
         return "\n".join(lines)
+
+    def debrief(self, coach: str, next_line: str = "") -> str:
+        """The coach's spoken debrief after the call: kind, short, and one lesson.
+
+        Said in a different, warmer voice than the character's (see
+        config.COACH_VOICE), so the caller hears that the game is over.
+        """
+        who = self.opponent_name
+        parts = [f"Hi, I'm {coach}, your negotiation coach. You scored {self.total} out of 100: {self.label}."]
+        if self.deal and self.final is not None:
+            if self.deal_pct >= 100:
+                parts.append(f"You settled at {self.final}, the best anyone could get from {who}.")
+            else:
+                parts.append(f"You settled at {self.final}, and {who} could have gone to {self.best_floor}.")
+        else:
+            parts.append(f"No deal this time, though {who} could have gone to {self.best_floor}.")
+        if self.praise:
+            parts.append(self.praise)
+        example = next((t for t in self.tactics if t.get("said")), None)
+        if example:
+            parts.append(
+                f'One trick to notice. When {who} said, "{_first_words(example["said"])}", '
+                f'that was a tactic called {example["name"]}. To beat it: {example["counter"]}'
+            )
+        parts.append(f"My tip for next time: {self.tip}")
+        if next_line:
+            parts.append(next_line)
+        return " ".join(parts)
 
     def to_sms(self, next_line: str = "") -> str:
         """Plain ASCII so the text stays in cheap GSM-7 segments."""
@@ -1036,3 +1087,11 @@ class Scorecard:
 
     def to_dict(self) -> dict[str, Any]:
         return self.__dict__.copy()
+
+
+def _first_words(text: str, limit: int = 25) -> str:
+    """A quote short enough to say back: the whole reply, or its first `limit` words."""
+    words = text.split()
+    if len(words) > limit:
+        return " ".join(words[:limit]) + "..."
+    return " ".join(words).rstrip(".")
