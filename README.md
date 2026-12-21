@@ -1,8 +1,8 @@
 # The Haggle Line
 
 Call a number and haggle with a sly AI merchant. Call back to face tougher
-opponents: your landlord, then a hiring manager. Every call ends with your
-score out of 100 and a tip.
+opponents: your landlord, then a hiring manager. Every call ends with a coach,
+in a calmer voice, explaining your score and the tricks used on you.
 
 Built for the Twilio Voice AI Hackathon, Track 2 (Voice-First NPC), with
 **Twilio Conversation Relay**, Python and Claude (Google Gemini is also supported).
@@ -27,8 +27,10 @@ through every file. The hackathon write-up and architecture are in
    he lets slip what he needs besides money.
 3. You agree a price or walk away. He tells you, in character, how low he
    would really have gone.
-4. You get your scorecard: read out at the end of a phone call (or texted,
-   with SMS on), and shown on the page for browser calls.
+4. **Nora, your coach,** takes over in a warmer voice: your score out of 100,
+   what you did well, one trick the character used on you (quoting what they
+   said), how to beat it, and a tip. The full scorecard is on the page for
+   browser calls, and texted with SMS on.
 5. You call back. The line remembers you. Beat Silas and **Mr. Russo the
    landlord** picks up instead, raising your rent.
 
@@ -169,8 +171,8 @@ sudokeyhq/workflow. See [deploy/README.md](deploy/README.md).
 ### 5. Scorecard texts
 
 Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `SMS_ENABLED=true`. The text
-is sent from the number that was called. Until then a phone caller hears the
-score read out after the character's parting line instead. Check Twilio's
+is sent from the number that was called. Without it, phone callers still hear
+the coach's debrief. Check Twilio's
 messaging registration rules for the country you are texting before relying
 on this: texts to US numbers need a registered sender (A2P 10DLC or a verified
 toll-free number).
@@ -223,7 +225,7 @@ and voice quality are not measured.
 pytest
 ```
 
-142 tests: the engine's guarantees, the playbooks, a full call over a real WebSocket using the
+147 tests: the engine's guarantees, the playbooks, a full call over a real WebSocket using the
 mock model, caller memory, and the Claude and Gemini adapters' tool loops
 against fake clients.
 

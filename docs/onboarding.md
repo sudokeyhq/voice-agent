@@ -63,7 +63,7 @@ it is said* (prompt)?
 | [app/tracing.py](../app/tracing.py) | Call traces for Arize Phoenix | 90 |
 | [app/config.py](../app/config.py) | Every setting, read from the environment | 100 |
 | [static/index.html](../static/index.html) | The whole web page: pick a character, call, live gauge, scorecard | 650 |
-| [tests/](../tests) | 142 offline tests, no API key needed | |
+| [tests/](../tests) | 147 offline tests, no API key needed | |
 | [evals/](../evals) | Paid tests of Claude's behaviour on 216 calls | |
 | [scripts/](../scripts) | Terminal chat, Twilio setup, setup doctor, KPI report | |
 | [deploy/](../deploy) | Kubernetes manifests, Argo CD app, deploy guide | |
@@ -178,9 +178,13 @@ time limit), the session:
   gone ("I had 45 in me, if you had worked out what else I wanted");
 - computes the **scorecard** (`Negotiation.scorecard`) and saves it to SQLite
   (`_record`);
-- for a phone caller who won't get a text, reads the score, the tip and who
-  answers next after the parting line (`_spoken_score`); browser callers see
-  it on the page instead;
+- hands over to **Nora, the coach** (`_debrief`, `Scorecard.debrief`): the
+  score, one thing done well, one tactic the character used, quoted from the
+  call (`Negotiation.note_spoken` keeps each tactic's line), how to beat it,
+  and a tip. The TwiML declares a second `<Language>` (`COACH_LANGUAGE`, en-AU
+  by default) with the coach's voice, and this message is tagged with it, so
+  the same call speaks in a second voice. If Twilio refuses it, the debrief is
+  said again in the character's voice;
 - texts it if SMS is on (`sms.send_scorecard`);
 - waits for the speech to finish, then sends `{"type": "end"}`.
 
@@ -366,7 +370,7 @@ random visitor id kept in local storage.
 
 ## 7. Testing, evals and observability
 
-**Tests** (`pytest -q`, about 142, all offline). They run on the mock model,
+**Tests** (`pytest -q`, about 147, all offline). They run on the mock model,
 or on scripted fake Claude responses, with your own `.env` kept out
 ([tests/conftest.py](../tests/conftest.py)).
 

@@ -22,8 +22,9 @@ Silas, a market trader, answers already selling a brass compass for 120
 dollars. You bargain out loud. He bluffs, sulks and counters. Ask the right
 question and he lets slip what he needs besides money, which you can trade for
 a better price. Agree a price or walk away, and he tells you, in character,
-how low he would really have gone. Then you hear your score, out of 100, with
-one tip. Call back and the line remembers you. Beat Silas and Mr. Russo the
+how low he would really have gone. Then Nora, a coach with a warm, calm
+voice, takes over: your score out of 100, what you did well, one trick Silas
+used on you, quoted from your own call, how to beat it, and a tip. Call back and the line remembers you. Beat Silas and Mr. Russo the
 landlord picks up, raising your rent. Beat him and you face Anika, a hiring
 manager making you a job offer. The web page adds six more characters across
 three kinds of negotiation (buying, renting and salary), each with their own
@@ -48,6 +49,8 @@ on what really happened, not on the model's opinion.
 - **Conversation Relay** runs the call: speech recognition, ElevenLabs voices
   for each character, turn-taking, and barge-in. When the caller cuts in,
   the character's memory is rewritten to only what the caller actually heard.
+  A second `<Language>` voice lets the coach speak in a different voice from
+  the character, in the same call.
 - **Programmable Voice** gives each character a phone number and a TwiML
   webhook. Signature checks keep anyone else from starting calls.
 - The **Voice JavaScript SDK** lets people call from the web page, with a live
@@ -65,8 +68,8 @@ on what really happened, not on the model's opinion.
    - Make a low offer and hold it.
    - Talk over him mid-sentence.
    - Say "deal" to close. He asks you to confirm the figure first.
-3. **When the round ends,** he reveals his real limit and the line reads your
-   score.
+3. **When the round ends,** he reveals his real limit. Then Nora, the coach,
+   explains your score in a different voice, and quotes a trick he used on you.
 4. **Call back from the same phone.** If you made a deal, the landlord picks
    up; otherwise Silas remembers you.
 5. **Or use the web page,** to pick any of the 9 characters and watch the
@@ -126,14 +129,14 @@ word is about one second on the server.
 - Time and turn limits on every call, and an hourly limit on browser calls.
 
 **How quality is measured:**
-- **Offline tests:** 142, covering the engine's guarantees and a whole call
+- **Offline tests:** 147, covering the engine's guarantees and a whole call
   over a real WebSocket.
 - **Paid evals** of the real model on 216 calls: 171 scripted and 45 against a
   simulated caller played by Claude Sonnet, which also judges whether the
   character stayed in character. In the latest run:
   - right tool calls on 95% of scripted calls;
-  - in character on 98–99%;
-  - no invented and no leaked figures on any call.
+  - in character on 99–100%;
+  - no leaked figures on any call, and one invented figure in 216 calls.
 - **Phoenix traces** of every live call. A KPI script reads them back: task
   success, P95 turn latency, barge-in recovery, invented figures.
 

@@ -106,8 +106,8 @@ def test_full_merchant_call_then_landlord_picks_up(client):
     assert "Done." in spoken  # a deal was struck
     assert "Between us?" in spoken  # in-character epilogue
     assert raw[-1] == {"type": "end"}
-    epilogue = [m for m in raw if m.get("interruptible") is False]
-    assert len(epilogue) == 1
+    closing = [m for m in raw if m.get("interruptible") is False]
+    assert len(closing) == 2  # the character's parting line, then the coach
 
     history = main.memory.history(CALLER)
     assert history.rounds == 1 and history.beaten("merchant")
@@ -204,40 +204,70 @@ DEAL = ["Why is it so expensive?", "I can pay cash today.", "I've seen these onl
         "55", "60", "Okay, deal."]
 
 
-def closing_line(raw):
-    (closing,) = [m["token"] for m in raw if m.get("interruptible") is False]
-    return closing
+def closing_lines(raw):
+    """The character's parting line and the coach's debrief, as sent."""
+    return [m for m in raw if m.get("interruptible") is False]
 
 
-def test_a_phone_caller_without_a_text_hears_the_score(client):
-    # SMS is off in tests, so the score is said after the parting line.
+def test_after_the_goodbye_the_coach_explains_the_score_in_her_own_voice(client):
+    xml = twiml(client, sid="CAsay1", caller="+15550002222")
+    assert '<Language code="en-AU" ttsProvider="ElevenLabs" voice="21m00Tcm4TlvDq8ikWAM"/>' in xml
     _, raw = play_call(client, DEAL, sid="CAsay1", caller="+15550002222")
-    closing = closing_line(raw)
+    parting, coach = closing_lines(raw)
+    assert "Between us?" in parting["token"] and "lang" not in parting  # the character's voice
+    assert coach["lang"] == "en-AU"  # the coach's voice
     card = main.memory.scorecard_text("CAsay1")
     score = re.search(r"Score: (\d+)/100 \(([^)]+)\)", card)
-    assert closing.index("Between us?") < closing.index("end of the round")
-    assert f"You scored {score[1]} out of 100: {score[2]}." in closing
-    assert "Call back to face Mr. Russo the landlord." in closing
+    said = coach["token"]
+    assert said.startswith("Hi, I'm Nora, your negotiation coach.")
+    assert f"You scored {score[1]} out of 100: {score[2]}." in said
+    assert "My tip for next time:" in said and said.endswith("Call back to face Mr. Russo the landlord.")
     assert raw[-1] == {"type": "end"}
 
 
-def test_a_browser_caller_reads_the_score_on_the_page_instead(client):
+def test_browser_callers_hear_the_coach_too(client):
     _, raw = play_call(client, DEAL, sid="CAsay2", caller="client:web-abc123abc123abce")
-    assert "out of 100" not in closing_line(raw)
+    assert "your negotiation coach" in closing_lines(raw)[1]["token"]
 
 
-def test_a_caller_who_gets_the_text_is_not_read_the_score(client, monkeypatch):
+def test_without_a_coach_voice_the_debrief_uses_the_call_voice(client, monkeypatch):
+    monkeypatch.setattr(config, "COACH_VOICE", "")
+    assert "<Language" not in twiml(client, sid="CAsay3")
+    _, raw = play_call(client, DEAL, sid="CAsay3", caller="+15550003333")
+    assert "lang" not in closing_lines(raw)[1]
+
+
+def test_the_coach_never_takes_the_calls_own_language(monkeypatch):
+    monkeypatch.setitem(config.RELAY_TUNING, "transcriptionLanguage", "en-AU")
+    assert not config.coach_has_voice()
+
+
+def test_the_coach_can_be_switched_off(client, monkeypatch):
+    monkeypatch.setattr(config, "COACH_ENABLED", False)
+    _, raw = play_call(client, DEAL, sid="CAsay4", caller="+15550004444")
+    assert len(closing_lines(raw)) == 1
+
+
+def test_if_twilio_refuses_the_coach_voice_the_debrief_is_said_anyway():
+    import asyncio
+    from app.session import CallSession
+
     sent = []
 
-    async def fake_send(to, from_, body):
-        sent.append(to)
-        return True
+    async def go():
+        async def send(message):
+            sent.append(message)
 
-    monkeypatch.setattr("app.sms.will_text", lambda number: True)
-    monkeypatch.setattr("app.sms.send_scorecard", fake_send)
-    _, raw = play_call(client, DEAL, sid="CAsay3", caller="+15550003333")
-    assert "out of 100" not in closing_line(raw)
-    assert sent == ["+15550003333"]  # texted exactly once
+        call = CallSession(send, Memory(":memory:"), require_token=False)
+        await call.handle({"type": "setup", "callSid": "CAerr", "from": CALLER, "customParameters": {}})
+        call._coach_line = "Hi, I'm Nora."
+        await call.handle({"type": "error", "description": "64106 TTS for en-AU is not configured"})
+        await call.handle({"type": "error", "description": "again"})
+        await call.close()
+
+    asyncio.run(go())
+    retried = [m for m in sent if m.get("token") == "Hi, I'm Nora."]
+    assert len(retried) == 1 and "lang" not in retried[0]
 
 
 def test_opponent_can_be_forced_for_testing(client):
