@@ -17,6 +17,9 @@ Mon Jan 25, 5 PM PT. The rules for the video:
   time, but the **prices are fixed by the engine** and should match.
 - **VO** is narration recorded separately and laid over the footage.
   At about 150 words a minute, each VO block is timed to fit its slot.
+- **Cards** are ready-made 1920×1080 images in [video/](video/): the title,
+  the "How it works" diagram and the end card. `video/*.html` are their
+  sources; `video/render.sh` remakes the PNGs after an edit.
 
 ---
 
@@ -27,6 +30,10 @@ gauge needle drops from 99 to 91 while the "Trade accepted" moment appears.
 
 **AUDIO** Silas, mid-sentence, from the call in the next section (use the
 "cash today" reply).
+
+**TITLE** Fade [video/title.png](video/title.png) in over the call for about
+2 seconds, after the first line, never before it: the call has to be on
+screen first. It also makes a good YouTube thumbnail.
 
 **VO**
 > This is The Haggle Line. You call, and haggle out loud with a stubborn
@@ -40,9 +47,9 @@ other end." Slow zoom on the Call button.
 **VO**
 > Most of us never practise negotiating, then face a landlord or a salary
 > talk cold. This is a safe place to practise: just a phone call, with a
-> scorecard at the end.
+> coach at the end.
 
-## 0:25–1:45 · One full call with Silas
+## 0:25–1:35 · One full call with Silas
 
 **SCREEN** Click **Call the line**. Keep the live card visible the whole
 time. No VO in this section: let the call play.
@@ -62,18 +69,27 @@ time. No VO in this section: let the call play.
 **Editing:** keep turns 1, 3 and 6 complete, and trim the silences between
 turns. If the take runs long, cut turn 4's answer down to its first sentence.
 
-## 1:45–1:58 · The scorecard
+## 1:35–2:00 · Nora, the coach
 
-**SCREEN** Scroll to the scorecard on the page. If SMS is on, cut to your
-phone receiving the same text. On a phone call without SMS, the line reads the
-score out after the parting line: a few seconds of that audio works here too.
+**SCREEN** Stay on the call: the scorecard appears on the right. Add a
+lower-third caption: *Nora, your coach (a second voice in the same call)*.
+No VO: let her speak. This is where the audience hears that the game is over.
 
-**VO**
-> The scorecard comes from the engine's log, not the model's opinion: how
-> far you got below the opening price, whether you found what he wanted,
-> and whether you hedged.
+**AUDIO** Nora, in her own calmer voice, straight after Silas's parting line.
+For the call above she says:
 
-## 1:58–2:18 · Call back: the line remembers you
+> "Hi, I'm Nora, your negotiation coach. You scored 90 out of 100: Shark.
+> You settled at 60, and Silas could have gone to 45. Your first offer of 40
+> was bold, and that set the range. Honestly, there's nothing to fix this
+> time. Call back to face Mr. Russo the landlord."
+
+If Silas used a tactic during the call, she also quotes it: *"One trick to
+notice. When Silas said, '…', that was a tactic called …. To beat it: …"*.
+Keep that sentence: it's the best teaching moment in the video. Cut to the
+scorecard text on the page while she says it, where the same quote appears
+under "Tactics Silas used on you".
+
+## 2:00–2:15 · Call back: the line remembers you
 
 **SCREEN** Click **Call the line** again. The live card now reads
 *Mr. Russo the landlord*, with a gauge from 1400 to 1800.
@@ -86,50 +102,53 @@ score out after the parting line: a few seconds of that audio works here too.
 Cut after his counter.
 
 **VO** (over the end of the clip)
-> Beat Silas and your landlord picks up instead, with a different voice, a
-> different temper and different things he cares about.
+> Beat Silas and your landlord picks up, with a different voice and a
+> different temper.
 
-## 2:18–2:45 · How it works
+## 2:15–2:45 · How it works
 
-**SCREEN** The diagram from the README, then a split screen: the call on
-the left, the server log on the right showing tool calls such as
-`caller_offer(40) -> counter` and `cache_read` numbers.
-
-**VO**
-> Twilio Conversation Relay turns speech into text. Claude plays the
-> character, but it can't name a price. It reports what you did through
-> tools, and a deterministic engine decides what he may offer next. So he
-> can't be talked below his limit, and the score can't be argued with.
-> Prompt caching keeps each reply fast.
-
-## 2:45–3:00 · What's next
-
-**SCREEN** The landing page, with the phone number and the page address on
-screen.
+**SCREEN** [video/architecture.png](video/architecture.png). Optionally cut
+for a few seconds to the call trace in Phoenix, showing a turn's tool calls,
+such as `caller_offer(40)` → `counter 99`.
 
 **VO**
-> Next: a salary talk with a boss, and coaching that replays the moment
-> that cost you most. Call the number, or open the page and start
-> haggling.
+> Twilio does the voice. Conversation Relay turns the caller's speech into
+> text, speaks each character in its own ElevenLabs voice, and handles
+> turn-taking and interruptions. It even gives the coach a second voice in
+> the same call. Claude plays the character, but can't name a price: it
+> reports what you did through tools, and the engine decides the next
+> offer.
+
+## 2:45–2:58 · Try it
+
+**SCREEN** [video/end.png](video/end.png): the phone number and the page
+address.
+
+**VO**
+> Nine characters, three kinds of negotiation. Call the number, or open the
+> page, and practise before the conversation that counts.
 
 ---
 
 ## Before recording
 
-- [ ] Merge the `review-fixes-live-view` PR and restart the server.
-- [ ] In `.env`: set a new `SECRET_KEY` and remove `VALIDATE_TWILIO_SIGNATURE=false`.
-- [ ] `LLM_PROVIDER=anthropic`, not `mock`.
-- [ ] Make one real browser call to confirm the live card updates through Twilio.
+- [ ] Record on the live site, https://voice-agent.product.sudokey.in, with
+      the latest `main` deployed.
+- [ ] Make one warm-up call: the first call after a deploy is the slowest.
+      Check Nora speaks in her own voice at the end. If she uses Silas's
+      voice, Twilio refused hers: see the server log before recording.
 - [ ] Start from a fresh caller, so Silas answers and greets you as a new
-      customer: use a new browser profile, or clear the page's saved visitor
-      id in the browser's local storage.
+      customer: open the page in a new private window for each take. (The
+      phone line remembers your number for good, so record in the browser.)
 - [ ] Silas's call is about 7 turns and Russo's about 2. With
       `MAX_CALL_SECONDS=360` and `MAX_TURNS=40` there is plenty of room.
 
 ## Recording
 
-- **Screen and audio:** OBS Studio, capturing the browser window at a large
-  zoom (125–150%) plus both your microphone and desktop audio.
+- **Screen and audio:** OBS Studio (`sudo apt install obs-studio`): a
+  *Screen Capture (PipeWire)* source on the browser window at a large zoom
+  (125–150%), *Audio Output Capture* for the characters' voices and *Audio
+  Input Capture* for your microphone. Output 1920×1080, 30 fps, MP4.
 - **Headset:** wear one, so his voice doesn't leak into your mic and
   interrupt his turn.
 - **Clean screen:** close notifications and other tabs.
@@ -139,6 +158,9 @@ screen.
   (for example, it didn't log the cash offer as a trade). Keep going if the
   call still flows; otherwise retake.
 - **VO:** record it separately in a quiet room, then lay it over the footage.
+- **Edit** in Kdenlive or DaVinci Resolve: title card, call, cards, end card.
+  Cut silences between turns but never speed up a reply: latency is judged.
+  Add captions so the characters' lines can be read.
 
 ## Submitting
 

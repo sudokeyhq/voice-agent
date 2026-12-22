@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>End card</title>
+<link rel="stylesheet" href="card.css">
+<style>
+  .stage { display: flex; flex-direction: column; justify-content: center; padding: 0 200px; }
+  .call { font-size: 64px; margin: 34px 0 8px; }
+  .number { font-size: 132px; line-height: 1; letter-spacing: .01em; color: var(--ink); }
+  .or { font-size: 48px; margin: 56px 0 0; color: var(--muted); }
+  .url { color: var(--brass-dark); }
+  .facts { display: flex; gap: 48px; margin-top: 70px; }
+  .facts div { font: 600 26px/1 system-ui, "DejaVu Sans", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .facts div + div::before { content: "·"; margin-right: 48px; color: var(--brass); }
+  .foot { position: absolute; left: 200px; bottom: 110px; font-size: 30px; color: var(--muted); }
+</style></head>
+<body>
+<div class="stage">
+  <div class="label">Try it</div>
+  <div class="call">Call</div>
+  <div class="number">+1 (806) 621-8588</div>
+  <div class="or">or open <span class="url">voice-agent.product.sudokey.in</span></div>
+  <div class="facts"><div>9 characters</div><div>3 negotiations</div><div>A coach at the end</div></div>
+  <div class="foot">github.com/sudokeyhq/voice-agent</div>
+</div>
+</body></html>

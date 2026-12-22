@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>How a call works</title>
+<link rel="stylesheet" href="card.css">
+<style>
+  .head { position: absolute; left: 100px; top: 70px; }
+  h1 { font-size: 64px; line-height: 1; font-weight: normal; margin: 18px 0 0; }
+  .box {
+    position: absolute; background: var(--card); border: 2px solid var(--line);
+    border-radius: 18px; padding: 26px 30px;
+  }
+  .box h2 { margin: 0 0 6px; font-size: 38px; font-weight: normal; }
+  .box .label { font-size: 18px; margin-bottom: 14px; }
+  .box p, .box li { font: 25px/1.4 system-ui, "DejaVu Sans", sans-serif; color: var(--ink); margin: 0; }
+  .box ul { margin: 6px 0 0; padding-left: 26px; }
+  .box li { margin: 4px 0; }
+  .box .muted { color: var(--muted); }
+  .twilio { border-color: var(--stop); }
+  .twilio .label { color: var(--stop); }
+  .inner {
+    position: absolute; background: #fff; border: 2px solid var(--line);
+    border-radius: 14px; padding: 18px 22px;
+  }
+  .inner h3 { margin: 0 0 6px; font-size: 30px; font-weight: normal; }
+  .inner p { font-size: 23px; }
+  .engine { border-color: var(--brass); }
+  .small { padding: 20px 24px; }
+  .small h2 { font-size: 30px; }
+  .small p { font-size: 22px; }
+  .tag {
+    position: absolute; font: 600 21px/1.2 system-ui, "DejaVu Sans", sans-serif;
+    color: var(--brass-dark); background: var(--paper); padding: 4px 10px; text-align: center;
+  }
+  .motto {
+    position: absolute; left: 100px; right: 100px; bottom: 56px; text-align: center;
+    font-size: 40px; font-style: italic; color: var(--ink);
+  }
+  svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+</style></head>
+<body>
+<div class="stage">
+  <div class="head">
+    <div class="label">How a call works</div>
+    <h1>Twilio does the voice. The engine decides the price.</h1>
+  </div>
+
+
+  <div class="box" style="left:100px; top:300px; width:292px; height:280px;">
+    <div class="label">The caller</div>
+    <h2>A phone</h2>
+    <p class="muted">or the web page, through the Voice JavaScript SDK</p>
+  </div>
+  <div class="tag" style="left:404px; top:390px; width:104px;">audio</div>
+
+  <div class="box twilio" style="left:520px; top:220px; width:518px; height:532px;">
+    <div class="label">Twilio</div>
+    <h2>Conversation Relay</h2>
+    <ul>
+      <li>speech → text</li>
+      <li>text → speech, in each character's ElevenLabs voice</li>
+      <li>a second voice for the coach, in the same call</li>
+      <li>turn-taking and barge-in</li>
+    </ul>
+    <p class="muted" style="margin-top:16px">Programmable Voice: the phone number and the TwiML that starts each call</p>
+  </div>
+  <div class="tag" style="left:1040px; top:366px; width:124px; font-size:19px; padding:0;">text, over a WebSocket</div>
+
+  <div class="box" style="left:1166px; top:220px; width:654px; height:532px;">
+    <div class="label">Our server</div>
+    <div class="inner" style="left:30px; top:84px; width:594px; height:184px;">
+      <h3>Claude Haiku 5.5 plays the character</h3>
+      <p>Step 1, silent: reports what you did through tools, e.g. <b>caller_offer(40)</b>.<br>Step 3: says the engine's decision, in character.</p>
+    </div>
+    <div class="tag" style="left:86px; top:288px; width:230px; background:var(--card); text-align:left;">1 · reports the move</div>
+    <div class="tag" style="left:356px; top:288px; width:220px; background:var(--card); text-align:right;">2 · the decision</div>
+    <div class="inner engine" style="left:30px; top:340px; width:594px; height:160px;">
+      <h3>The negotiation engine decides every price</h3>
+      <p>Plain Python rules: counter at 99, hold, or ask for a clear yes. The model can't be talked past the limit.</p>
+    </div>
+  </div>
+
+  <div class="box small" style="left:1166px; top:790px; width:200px; height:162px;">
+    <h2>Memory</h2><p class="muted">who called before</p>
+  </div>
+  <div class="box small" style="left:1393px; top:790px; width:200px; height:162px;">
+    <h2>Live view</h2><p class="muted">the gauge on the page</p>
+  </div>
+  <div class="box small" style="left:1620px; top:790px; width:200px; height:162px;">
+    <h2>Phoenix</h2><p class="muted">every turn traced</p>
+  </div>
+
+  <div class="motto" style="left:100px; right:820px; bottom:150px; text-align:left;">
+    The model plays the character.<br>The server owns the truth.
+  </div>
+  <!-- arrows, drawn over the boxes -->
+  <svg width="1920" height="1080" viewBox="0 0 1920 1080">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#7d5516"/>
+      </marker>
+    </defs>
+    <g stroke="#7d5516" stroke-width="4" fill="none">
+      <!-- caller <-> Twilio -->
+      <line x1="392" y1="440" x2="520" y2="440" marker-start="url(#a)" marker-end="url(#a)"/>
+      <!-- Twilio <-> server -->
+      <line x1="1038" y1="440" x2="1166" y2="440" marker-start="url(#a)" marker-end="url(#a)"/>
+      <!-- Claude -> engine (report), engine -> Claude (decision) -->
+      <path d="M1236 488 L1236 560" marker-end="url(#a)"/>
+      <path d="M1756 560 L1756 488" marker-end="url(#a)"/>
+      <!-- server -> the three side services -->
+      <path d="M1500 752 L1500 790" marker-end="url(#a)"/>
+    </g>
+  </svg>
+</div>
+</body></html>

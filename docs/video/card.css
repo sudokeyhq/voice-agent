@@ -1,0 +1,19 @@
+/* Shared look for the video cards: the same paper, ink and brass as the web page. */
+:root {
+  --paper: #f4ecdd; --ink: #2a2118; --muted: #6f6253; --brass: #a9772b;
+  --brass-dark: #7d5516; --line: #d9ccb4; --card: #fbf6ec; --stop: #9c3b2e;
+}
+* { box-sizing: border-box; }
+/* Each card is a fixed 1920x1080 stage. A smaller window scrolls to see it all;
+   render.sh screenshots it at exactly 1920x1080. */
+html, body { margin: 0; background: #e6dbc6; }
+.stage {
+  position: relative; width: 1920px; height: 1080px; overflow: hidden;
+  background: var(--paper); color: var(--ink);
+  font: 34px/1.4 Georgia, "Times New Roman", serif;
+}
+.label {
+  font: 600 22px/1 system-ui, "DejaVu Sans", sans-serif; letter-spacing: .2em;
+  text-transform: uppercase; color: var(--brass-dark);
+}
+.rule { width: 120px; height: 4px; background: var(--brass); border-radius: 2px; }
