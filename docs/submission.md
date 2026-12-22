@@ -135,8 +135,9 @@ word is about one second on the server.
   simulated caller played by Claude Sonnet, which also judges whether the
   character stayed in character. In the latest run:
   - right tool calls on 95% of scripted calls;
-  - in character on 99–100%;
-  - no leaked figures on any call, and one invented figure in 216 calls.
+  - in character on 98–100%;
+  - no leaked figures, and at most one invented figure in 216 calls, across
+    the last three runs.
 - **Phoenix traces** of every live call. A KPI script reads them back: task
   success, P95 turn latency, barge-in recovery, invented figures.
 
