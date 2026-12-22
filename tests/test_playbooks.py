@@ -158,3 +158,16 @@ def test_the_coach_skips_the_trick_when_none_was_used():
     coach = n.scorecard().debrief("Nora")
     assert coach.startswith("Hi, I'm Nora") and "trick" not in coach
     assert "No deal this time, though Silas could have gone to 45." in coach
+
+
+def test_a_perfect_round_gets_no_tip_read_as_a_tip():
+    n = Negotiation(MERCHANT)
+    for name, args in [("note_move", {"move": "asked_open_question"}), ("caller_offer", {"amount": 40}),
+                       ("note_move", {"move": "offered_trade", "trade_id": "cash_today"}),
+                       ("note_move", {"move": "asked_open_question"}),
+                       ("note_move", {"move": "offered_trade", "trade_id": "no_returns"}),
+                       ("caller_offer", {"amount": 60}), ("answer_deal", {"accepted": True})]:
+        n.begin_turn()
+        n.dispatch(name, args)
+    coach = n.scorecard().debrief("Nora")
+    assert "nothing to fix this time" in coach and "My tip" not in coach

@@ -1060,7 +1060,10 @@ class Scorecard:
                 f'One trick to notice. When {who} said, "{_first_words(example["said"])}", '
                 f'that was a tactic called {example["name"]}. To beat it: {example["counter"]}'
             )
-        parts.append(f"My tip for next time: {self.tip}")
+        if self.tip.startswith("Nothing to fix"):
+            parts.append("Honestly, there's nothing to fix this time.")
+        else:
+            parts.append(f"My tip for next time: {self.tip}")
         if next_line:
             parts.append(next_line)
         return " ".join(parts)
